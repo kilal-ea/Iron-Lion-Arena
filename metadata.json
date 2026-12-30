@@ -1,0 +1,6 @@
+{
+  "name": "Iron Lion Arena",
+  "description": "An interactive 3D medieval fortress courtyard arena built with Babylon.js 9, WebGPU with WebGL fallback, and physically based materials.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
