@@ -7,7 +7,12 @@ import {
 } from '@babylonjs/core';
 import { ARENA_DIM } from '../arena/dimensions';
 import { createRng } from '../materials/noise';
-import { applyStoneWeatheringVertexColors, createBeveledBoxMesh } from './beveledGeometry';
+import {
+  alignWoodGrainUVs,
+  applyStoneWeatheringVertexColors,
+  applyWoodWeatheringVertexColors,
+  createBeveledBoxMesh,
+} from './beveledGeometry';
 import type { MaterialLibrary } from '../materials/MaterialLibrary';
 
 export interface StoneWallsResult {
@@ -291,22 +296,26 @@ export function buildStoneWalls(scene: Scene, materials: MaterialLibrary): Stone
       : [{ cx: 0, len: 35.6 }];
 
     for (const sp of walkSpans) {
-      // Heavy plank deck
-      addBox(`${w.name}_wdeck_${sp.cx}`, sp.len, 0.18, walkDepth, 0.025, wp, sp.cx, walkY, walkDepth * 0.5, materials.oakTimber, 0, 0, 0, 3.6);
-      // Front ledger rim beam
-      addBox(`${w.name}_wbeam_${sp.cx}`, sp.len, 0.22, 0.2, 0.025, wp, sp.cx, walkY - 0.14, walkDepth - 0.12, materials.oakTimber, 0, 0, 0, 3.2);
+      // Heavy plank deck (UV aligned along beam length X)
+      const deck = addBox(`${w.name}_wdeck_${sp.cx}`, sp.len, 0.18, walkDepth, 0.025, wp, sp.cx, walkY, walkDepth * 0.5, materials.oakTimber, 0, 0, 0, 3.6);
+      alignWoodGrainUVs(deck, 'x');
+      // Front ledger rim beam (UV aligned along beam length X)
+      const beam = addBox(`${w.name}_wbeam_${sp.cx}`, sp.len, 0.22, 0.2, 0.025, wp, sp.cx, walkY - 0.14, walkDepth - 0.12, materials.oakTimber, 0, 0, 0, 3.2);
+      alignWoodGrainUVs(beam, 'x');
       // Double horizontal timber safety guard rails running cleanly between towers
       for (const ry of [walkY + 0.56, walkY + 1.08]) {
-        addBox(`${w.name}_wrail_${sp.cx}_${ry}`, sp.len, 0.12, 0.11, 0.018, wp, sp.cx, ry, walkDepth - 0.09, materials.oakTimber, 0, 0, 0, 3.4);
+        const rail = addBox(`${w.name}_wrail_${sp.cx}_${ry}`, sp.len, 0.12, 0.11, 0.018, wp, sp.cx, ry, walkDepth - 0.09, materials.oakTimber, 0, 0, 0, 3.4);
+        alignWoodGrainUVs(rail, 'x');
       }
       // Angled timber knee struts, transverse cross-joists, iron bracket straps & vertical posts every 1.95m
       const halfSpan = sp.len * 0.5;
       for (let lx = -halfSpan + 0.65; lx <= halfSpan - 0.65; lx += 1.95) {
         const px = sp.cx + lx;
-        // Vertical post
+        // Vertical post (grain naturally runs along Y)
         addBox(`${w.name}_wpost_${px}`, 0.16, 1.24, 0.16, 0.02, wp, px, walkY + 0.58, walkDepth - 0.09, materials.oakTimber, 0, 0, 0, 2.0);
-        // Transverse timber cross-joist projecting slightly past ledger rim
-        addBox(`${w.name}_wjoist_${px}`, 0.14, 0.16, walkDepth + 0.14, 0.018, wp, px, walkY - 0.14, walkDepth * 0.5 + 0.04, materials.oakTimber, 0, 0, 0, 2.2);
+        // Transverse timber cross-joist projecting slightly past ledger rim (UV aligned along Z)
+        const joist = addBox(`${w.name}_wjoist_${px}`, 0.14, 0.16, walkDepth + 0.14, 0.018, wp, px, walkY - 0.14, walkDepth * 0.5 + 0.04, materials.oakTimber, 0, 0, 0, 2.2);
+        alignWoodGrainUVs(joist, 'z');
         // Forged iron strap tying post & ledger rim
         const strap = MeshBuilder.CreateBox(`${w.name}_wiron_${px}`, { width: 0.2, height: 0.26, depth: 0.05 }, scene);
         strap.position.set(px, walkY - 0.14, walkDepth + 0.01);
@@ -448,6 +457,8 @@ export function buildStoneWalls(scene: Scene, materials: MaterialLibrary): Stone
         bucket.mat === materials.carvedTrim
       ) {
         applyStoneWeatheringVertexColors(merged, half, true);
+      } else if (bucket.mat === materials.oakTimber || bucket.mat === materials.oakDoor) {
+        applyWoodWeatheringVertexColors(merged, ARENA_DIM.walkwayY);
       }
       merged.freezeWorldMatrix();
       shadowReceivers.push(merged);
