@@ -74,7 +74,7 @@ export function buildArenaFloor(scene: Scene, materials: MaterialLibrary): Arena
   const half = ARENA_DIM.halfInterior;
   const segments = 92;
   const step = ARENA_DIM.interiorSize / segments;
-  const wellHoleR = ARENA_DIM.well.innerRadius * 0.94;
+  const wellClearR = ARENA_DIM.well.innerRadius;
 
   const positions: number[] = [];
   const uvs: number[] = [];
@@ -85,11 +85,7 @@ export function buildArenaFloor(scene: Scene, materials: MaterialLibrary): Arena
     const z = -half + iz * step;
     for (let ix = 0; ix <= segments; ix++) {
       const x = -half + ix * step;
-      const r = Math.hypot(x, z);
-      let y = getCourtyardHeight(x, z);
-      if (r < wellHoleR + 0.16) {
-        y = Math.min(y, -0.26);
-      }
+      const y = getCourtyardHeight(x, z);
 
       positions.push(x, y, z);
       uvs.push((x + half) / ARENA_DIM.interiorSize, (z + half) / ARENA_DIM.interiorSize);
@@ -125,9 +121,17 @@ export function buildArenaFloor(scene: Scene, materials: MaterialLibrary): Arena
   const rowStride = segments + 1;
   for (let iz = 0; iz < segments; iz++) {
     for (let ix = 0; ix < segments; ix++) {
-      const cx = -half + (ix + 0.5) * step;
-      const cz = -half + (iz + 0.5) * step;
-      if (Math.hypot(cx, cz) < wellHoleR) continue;
+      const x0 = -half + ix * step;
+      const x1 = x0 + step;
+      const z0 = -half + iz * step;
+      const z1 = z0 + step;
+      const minCornerR = Math.min(
+        Math.hypot(x0, z0),
+        Math.hypot(x1, z0),
+        Math.hypot(x0, z1),
+        Math.hypot(x1, z1),
+      );
+      if (minCornerR < wellClearR) continue;
       const a = iz * rowStride + ix;
       const b = a + 1;
       const c = (iz + 1) * rowStride + ix;
@@ -246,11 +250,37 @@ export function buildArenaFloor(scene: Scene, materials: MaterialLibrary): Arena
   plazaRing.freezeWorldMatrix();
   shadowReceivers.push(plazaRing);
 
-  // Soft contact AO ring directly beneath central well curb
-  const wellAoDisc = MeshBuilder.CreateGround('well_contact_ao', { width: 4.8, height: 4.8 }, scene);
-  wellAoDisc.position.y = 0.032;
+  // Hollow contact AO ring hugging the outer base of the central well curb (leaves shaft mouth 100% open)
+  const aoSegs = 48;
+  const aoIn = ARENA_DIM.well.outerRadius;
+  const aoOut = 2.45;
+  const aoPos: number[] = [];
+  const aoNorm: number[] = [];
+  const aoUv: number[] = [];
+  const aoIdx: number[] = [];
+  for (let i = 0; i <= aoSegs; i++) {
+    const a = (i / aoSegs) * Math.PI * 2;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    aoPos.push(ca * aoIn, 0.031, sa * aoIn, ca * aoOut, 0.031, sa * aoOut);
+    aoNorm.push(0, 1, 0, 0, 1, 0);
+    // Map inner edge to d=0.25 (peak AO in contactAo radial texture) and outer edge to d=1.0 (alpha 0)
+    aoUv.push(0.5 + ca * 0.125, 0.5 + sa * 0.125, 0.5 + ca * 0.5, 0.5 + sa * 0.5);
+    if (i < aoSegs) {
+      const b = i * 2;
+      aoIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+    }
+  }
+  const wellAoDisc = new Mesh('well_contact_ao', scene);
+  const aoVd = new VertexData();
+  aoVd.positions = aoPos;
+  aoVd.normals = aoNorm;
+  aoVd.uvs = aoUv;
+  aoVd.indices = aoIdx;
+  aoVd.applyToMesh(wellAoDisc, false);
   wellAoDisc.material = materials.contactAo;
   wellAoDisc.parent = root;
+  wellAoDisc.freezeWorldMatrix();
 
   // Grounded contact AO strips hugging all 4 interior wall plinth feet
   const wallAoSpecs = [

@@ -181,8 +181,10 @@ export async function buildIronLionArena(
     setCameraPreset: (preset) => cameraController.goToPreset(preset),
     setLightingPreset: (preset) => lighting.applyPreset(preset),
     setQuality: (tier) => {
+      const next = QUALITY_PROFILES[tier];
       lighting.setQuality(tier);
-      butterflies.setCount(QUALITY_PROFILES[tier].butterflyCount);
+      vegetation.setDensity(next.grassDensity);
+      butterflies.setCount(next.butterflyCount);
     },
     resetCamera: () => cameraController.reset(),
     getStats,

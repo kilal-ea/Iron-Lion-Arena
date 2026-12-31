@@ -1,7 +1,7 @@
-/**
+﻿/**
  * Single source of truth for Iron Lion Arena real-world dimensions (meters).
  * Aligned with the approved enclosed medieval castle courtyard reference:
- *   - 40m × 40m interior courtyard (x ∈ [-20, +20], z ∈ [-20, +20], 1,600 m²)
+ *   - 40m Ã— 40m interior courtyard (x âˆˆ [-20, +20], z âˆˆ [-20, +20], 1,600 mÂ²)
  *   - Four continuous connected warm limestone walls (merlon crest exact 15.0m)
  *   - Four flat-topped crenellated corner bastion towers rising above the walls
  *   - Cantilevered timber defensive walkways (allure) on all four interior walls
@@ -12,7 +12,7 @@
  *   +Y = Up, +X = East, -X = West, +Z = North, -Z = South (main gatehouse wall)
  */
 export const ARENA_DIM = {
-  /** Interior castle courtyard spans x ∈ [-20, +20], z ∈ [-20, +20] (1,600 m²) */
+  /** Interior castle courtyard spans x âˆˆ [-20, +20], z âˆˆ [-20, +20] (1,600 mÂ²) */
   interiorSize: 40,
   halfInterior: 20,
 
@@ -57,10 +57,12 @@ export const ARENA_DIM = {
     innerRadius: 1.06,
     curbHeight: 1.08,
     shaftDepth: 4.4,
-    waterY: -2.2,
+    waterY: 0.2,
     postHeight: 2.78,
     postOffsetX: 1.46,
     windlassY: 2.15,
     roofPeakY: 4.05,
   },
 } as const;
+
+

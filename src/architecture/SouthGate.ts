@@ -6,7 +6,11 @@ import {
   type Scene,
 } from '@babylonjs/core';
 import { ARENA_DIM } from '../arena/dimensions';
-import { applyStoneWeatheringVertexColors, createBeveledBoxMesh } from './beveledGeometry';
+import {
+  applyStoneWeatheringVertexColors,
+  applyWoodWeatheringVertexColors,
+  createBeveledBoxMesh,
+} from './beveledGeometry';
 import type { MaterialLibrary } from '../materials/MaterialLibrary';
 
 export interface SouthGateResult {
@@ -366,6 +370,8 @@ export function buildSouthGate(scene: Scene, materials: MaterialLibrary): SouthG
         bucket.mat === materials.carvedTrim
       ) {
         applyStoneWeatheringVertexColors(merged, ARENA_DIM.halfInterior, true);
+      } else if (bucket.mat === materials.oakDoor) {
+        applyWoodWeatheringVertexColors(merged, 6.8);
       }
       merged.freezeWorldMatrix();
       shadowReceivers.push(merged);

@@ -38,11 +38,12 @@ export const CAMERA_PRESETS: Record<CameraPresetId, CameraPresetSpec> = {
   well: {
     id: 'well',
     label: 'Central Well',
-    // Hero close-up of rustic limestone well curb, cobbled plaza, shingle roof, windlass & bucket
-    alpha: 0.92,
-    beta: 1.26,
-    radius: 8.4,
-    target: new Vector3(0, 1.55, 0),
+    // Elevated front-3/4 view peering beneath the gable eave over the stone curb so the
+    // full well structure stays framed while revealing the reflective water surface at y=-2.20m
+    alpha: 1.32,
+    beta: 0.52,
+    radius: 6.8,
+    target: new Vector3(0, 0.85, 0),
   },
   walls: {
     id: 'walls',

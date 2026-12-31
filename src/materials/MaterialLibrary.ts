@@ -2,6 +2,7 @@ import { Color3, PBRMaterial, Texture, type BaseTexture, type Scene } from '@bab
 import {
   generateContactAoTexture,
   generateForgedIronMaps,
+  generateGrassBladeMaps,
   generateLeafCardTexture,
   generateLionCrestTexture,
   generateMeadowGroundMaps,
@@ -55,11 +56,12 @@ export class MaterialLibrary {
     const cobbleMaps = this.loadPbrAsset(scene, '/assets/textures/cobble_path', 'jpg');
 
     const meadowMaps = generateMeadowGroundMaps(scene, 512);
-    const oakMaps = generateOakWoodMaps(scene, 512, 6);
-    const timberMaps = generateOakWoodMaps(scene, 512, 2);
+    const oakMaps = generateOakWoodMaps(scene, 512, 6, 'door');
+    const timberMaps = generateOakWoodMaps(scene, 512, 4, 'timber');
     const shingleMaps = generateRoofShingleMaps(scene, 512);
     const ironMaps = generateForgedIronMaps(scene, 256);
-    const ropeMaps = generateRopeMaps(scene, 128);
+    const ropeMaps = generateRopeMaps(scene, 256);
+    const grassMaps = generateGrassBladeMaps(scene, 128);
     const mossTex = generateMossDecalTexture(scene, 128);
     this.waterNormal = generateWaterRippleNormal(scene, 128);
     const aoDecalTex = generateContactAoTexture(scene, 128);
@@ -77,6 +79,7 @@ export class MaterialLibrary {
       shingleMaps,
       ironMaps,
       ropeMaps,
+      grassMaps,
     );
     this.extraTextures.push(
       mossTex,
@@ -131,19 +134,19 @@ export class MaterialLibrary {
     this.flagstoneSlab.albedoColor = new Color3(0.88, 0.85, 0.77);
     this.flagstoneSlab.environmentIntensity = 0.72;
 
-    // Aged oak double doors & tower doors
-    this.oakDoor = this.makePbr(scene, 'mat_oak_door', oakMaps, 1.0, 1.0, 1.18, 0.94);
-    this.oakDoor.albedoColor = new Color3(0.92, 0.85, 0.76);
+    // Aged oak double doors, tower doors & well stave bucket
+    this.oakDoor = this.makePbr(scene, 'mat_oak_door', oakMaps, 1.0, 1.0, 1.32, 0.96);
+    this.oakDoor.albedoColor = new Color3(0.95, 0.9, 0.84);
     this.oakDoor.environmentIntensity = 0.68;
 
-    // Heavy structural weathered oak timbers (wall-walk deck, rails, knee brackets & well frame)
-    this.oakTimber = this.makePbr(scene, 'mat_oak_timber', timberMaps, 1.0, 1.6, 1.12, 0.9);
-    this.oakTimber.albedoColor = new Color3(0.86, 0.78, 0.68);
+    // Heavy structural sun-bleached oak timbers (wall-walk deck, rails, knee brackets & well frame)
+    this.oakTimber = this.makePbr(scene, 'mat_oak_timber', timberMaps, 1.0, 1.0, 1.36, 0.94);
+    this.oakTimber.albedoColor = new Color3(0.94, 0.89, 0.82);
     this.oakTimber.environmentIntensity = 0.68;
 
-    // Weathered oak/cedar well pavilion roof shakes
-    this.roofShingles = this.makePbr(scene, 'mat_roof_shingles', shingleMaps, 2.2, 1.6, 1.2, 0.94);
-    this.roofShingles.albedoColor = new Color3(0.94, 0.88, 0.8);
+    // Hand-riven weathered oak/cedar well pavilion roof shakes
+    this.roofShingles = this.makePbr(scene, 'mat_roof_shingles', shingleMaps, 2.0, 1.5, 1.38, 0.96);
+    this.roofShingles.albedoColor = new Color3(0.94, 0.9, 0.84);
     this.roofShingles.environmentIntensity = 0.7;
 
     // Hammered forged wrought iron
@@ -176,39 +179,49 @@ export class MaterialLibrary {
     this.mossDecal.environmentIntensity = 0.8;
     this.materials.push(this.mossDecal);
 
-    // Warm sunlit European meadow grass blades
-    this.grassBlade = new PBRMaterial('mat_grass_blade', scene);
-    this.grassBlade.albedoColor = new Color3(1.06, 1.05, 0.92);
-    this.grassBlade.metallic = 0;
-    this.grassBlade.roughness = 0.66;
+    // Natural European meadow grass blades with opaque fiber veins & subtle midrib normal map
+    // (strictly energy-conserving albedoColor <= 1.0, zero alpha overdraw!)
+    this.grassBlade = this.makePbr(scene, 'mat_grass_blade', grassMaps, 1.0, 1.0, 0.78, 0.75);
+    this.grassBlade.albedoColor = new Color3(0.92, 0.94, 0.86);
     this.grassBlade.backFaceCulling = false;
     this.grassBlade.twoSidedLighting = true;
-    this.grassBlade.environmentIntensity = 0.94;
-    this.materials.push(this.grassBlade);
+    this.grassBlade.environmentIntensity = 0.88;
 
     // Alpha-cutout normal-mapped climbing ivy & corner shrub cards
     this.leafCard = new PBRMaterial('mat_leaf_card', scene);
     this.leafCard.albedoTexture = leaf.albedo;
     this.leafCard.bumpTexture = leaf.bump;
-    this.leafCard.bumpTexture.level = 0.9;
+    this.leafCard.bumpTexture.level = 1.15;
     this.leafCard.useAlphaFromAlbedoTexture = true;
     this.leafCard.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
     this.leafCard.alphaCutOff = 0.42;
     this.leafCard.metallic = 0;
-    this.leafCard.roughness = 0.64;
+    this.leafCard.roughness = 0.68;
     this.leafCard.backFaceCulling = false;
     this.leafCard.twoSidedLighting = true;
-    this.leafCard.environmentIntensity = 0.92;
+    this.leafCard.environmentIntensity = 0.85;
     this.materials.push(this.leafCard);
 
-    // Deep reflective well water
+    // Clear deep spring well water tuned for readability inside the shadowed stone shaft
+    // without extra RTT reflections, lights, or heavy post-processing (Intel HD 520 friendly).
     this.wellWater = new PBRMaterial('mat_well_water', scene);
-    this.wellWater.albedoColor = new Color3(0.04, 0.08, 0.1);
-    this.wellWater.metallic = 0.08;
-    this.wellWater.roughness = 0.06;
+    this.wellWater.albedoColor = new Color3(0.09, 0.25, 0.3);
+    this.wellWater.metallic = 0.16;
+    this.wellWater.roughness = 0.07;
+    this.wellWater.indexOfRefraction = 1.333;
+    this.wellWater.alpha = 0.88;
+    this.wellWater.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+    this.wellWater.clearCoat.isEnabled = true;
+    this.wellWater.clearCoat.intensity = 0.9;
+    this.wellWater.clearCoat.roughness = 0.05;
+    this.wellWater.clearCoat.indexOfRefraction = 1.333;
     this.wellWater.bumpTexture = this.waterNormal;
-    this.wellWater.bumpTexture.level = 0.16;
-    this.wellWater.environmentIntensity = 1.65;
+    if (this.wellWater.bumpTexture instanceof Texture) {
+      this.wellWater.bumpTexture.uScale = 2.0;
+      this.wellWater.bumpTexture.vScale = 2.0;
+      this.wellWater.bumpTexture.level = 0.42;
+    }
+    this.wellWater.environmentIntensity = 2.8;
     this.materials.push(this.wellWater);
 
     // Soft contact AO decal

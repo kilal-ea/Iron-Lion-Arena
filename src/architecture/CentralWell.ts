@@ -3,6 +3,7 @@ import {
   Mesh,
   MeshBuilder,
   Quaternion,
+  Texture,
   TransformNode,
   Vector3,
   VertexData,
@@ -10,7 +11,12 @@ import {
 } from '@babylonjs/core';
 import { ARENA_DIM } from '../arena/dimensions';
 import { clamp, createRng } from '../materials/noise';
-import { createBeveledBoxMesh, createRoundedWedgeStone } from './beveledGeometry';
+import {
+  alignWoodGrainUVs,
+  applyWoodWeatheringVertexColors,
+  createBeveledBoxMesh,
+  createRoundedWedgeStone,
+} from './beveledGeometry';
 import type { MaterialLibrary } from '../materials/MaterialLibrary';
 
 export interface CentralWellResult {
@@ -240,18 +246,18 @@ export function buildCentralWell(scene: Scene, materials: MaterialLibrary): Cent
     register(collar, materials.forgedIron);
   }
 
-  addTimber('well_tie_beam', postX * 2 + 0.65, 0.19, 0.2, 0, w.postHeight, 0);
+  alignWoodGrainUVs(addTimber('well_tie_beam', postX * 2 + 0.65, 0.19, 0.2, 0, w.postHeight, 0), 'x');
   for (const zSide of [-1, 1]) {
-    addTimber(`well_eave_${zSide}`, postX * 2 + 1.05, 0.15, 0.15, 0, w.postHeight + 0.03, zSide * 1.08);
+    alignWoodGrainUVs(addTimber(`well_eave_${zSide}`, postX * 2 + 1.05, 0.15, 0.15, 0, w.postHeight + 0.03, zSide * 1.08), 'x');
   }
   const roofPeakY = w.roofPeakY;
-  addTimber('well_ridge', postX * 2 + 1.25, 0.18, 0.14, 0, roofPeakY - 0.12, 0);
+  alignWoodGrainUVs(addTimber('well_ridge', postX * 2 + 1.25, 0.18, 0.14, 0, roofPeakY - 0.12, 0), 'x');
 
   const slopeAngle = Math.atan2(roofPeakY - w.postHeight + 0.03, 1.26);
   const slopeLen = Math.hypot(roofPeakY - w.postHeight + 0.1, 1.44);
   for (const rx of [-1.72, -0.86, 0, 0.86, 1.72]) {
     for (const zSide of [-1, 1]) {
-      addTimber(`well_rafter_${rx}_${zSide}`, 0.1, 0.12, slopeLen, rx, (w.postHeight + roofPeakY) * 0.5 - 0.05, zSide * 0.68, zSide * slopeAngle, 0, 0);
+      alignWoodGrainUVs(addTimber(`well_rafter_${rx}_${zSide}`, 0.1, 0.12, slopeLen, rx, (w.postHeight + roofPeakY) * 0.5 - 0.05, zSide * 0.68, zSide * slopeAngle, 0, 0), 'z');
     }
   }
 
@@ -340,10 +346,27 @@ export function buildCentralWell(scene: Scene, materials: MaterialLibrary): Cent
   bg.parent = root;
   bg.computeWorldMatrix(true);
 
-  const bBody = MeshBuilder.CreateCylinder('well_bbody', { diameterTop: 0.4, diameterBottom: 0.31, height: 0.39, tessellation: 14 }, scene);
+  const bWall = 0.02;
+  const bHalfH = 0.195;
+  const bOuterTop = 0.2;
+  const bOuterBot = 0.155;
+  const bFloorY = -bHalfH + 0.03;
+  const bucketProfile = [
+    new Vector3(0.001, -bHalfH, 0),
+    new Vector3(bOuterBot, -bHalfH, 0),
+    new Vector3(bOuterTop, bHalfH, 0),
+    new Vector3(bOuterTop - bWall, bHalfH, 0),
+    new Vector3(bOuterBot - bWall, bFloorY, 0),
+    new Vector3(0.001, bFloorY, 0),
+  ];
+  const bBody = MeshBuilder.CreateLathe(
+    'well_bbody',
+    { shape: bucketProfile, tessellation: 14, sideOrientation: Mesh.FRONTSIDE },
+    scene,
+  );
   register(bBody, materials.oakDoor, bg);
 
-  const bWater = MeshBuilder.CreateDisc('well_bwater', { radius: 0.18, tessellation: 12 }, scene);
+  const bWater = MeshBuilder.CreateDisc('well_bwater', { radius: 0.171, tessellation: 12 }, scene);
   bWater.rotation.x = Math.PI / 2;
   bWater.position.y = 0.13;
   bWater.material = materials.wellWater;
@@ -376,6 +399,13 @@ export function buildCentralWell(scene: Scene, materials: MaterialLibrary): Cent
       merged.material = bucket.mat;
       merged.parent = root;
       merged.receiveShadows = true;
+      if (
+        bucket.mat === materials.oakTimber ||
+        bucket.mat === materials.oakDoor ||
+        bucket.mat === materials.roofShingles
+      ) {
+        applyWoodWeatheringVertexColors(merged, w.postHeight);
+      }
       shadowReceivers.push(merged);
       if (bucket.mat !== materials.darkRecessStone && bucket.mat !== materials.hempRope) {
         shadowCasters.push(merged);
@@ -386,10 +416,9 @@ export function buildCentralWell(scene: Scene, materials: MaterialLibrary): Cent
   let waterTime = 0;
   const updateWater = (dt: number) => {
     waterTime += dt;
-    if (materials.waterNormal && 'uOffset' in materials.waterNormal) {
-      const nTex = materials.waterNormal as unknown as { uOffset: number; vOffset: number };
-      nTex.uOffset = waterTime * 0.024;
-      nTex.vOffset = Math.sin(waterTime * 0.38) * 0.026;
+    if (materials.waterNormal instanceof Texture) {
+      materials.waterNormal.uOffset = waterTime * 0.022 + Math.sin(waterTime * 0.27) * 0.015;
+      materials.waterNormal.vOffset = Math.sin(waterTime * 0.38) * 0.024 + waterTime * 0.011;
     }
   };
 
