@@ -1,199 +1,409 @@
-import { ArcRotateCamera, Vector3, type Scene } from '@babylonjs/core';
-import type { CameraPresetId } from '../engine/types';
+import { Camera, FreeCamera, Vector3, type Scene } from '@babylonjs/core';
+import { ARENA_DIM } from '../arena/dimensions';
+import { clamp } from '../materials/noise';
 
-export interface CameraPresetSpec {
-  id: CameraPresetId;
-  label: string;
-  alpha: number;
-  beta: number;
+export interface ObstacleCircle {
+  x: number;
+  z: number;
   radius: number;
-  target: Vector3;
+  height: number;
+}
+
+interface ObstacleBox {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export interface FirstPersonOptions {
+  getHeight: (x: number, z: number) => number;
+  rockObstacles?: ObstacleCircle[];
+  onPointerLockChange?: (locked: boolean) => void;
 }
 
 /**
- * Curated inspection presets covering the entire 40m × 40m enclosed medieval castle courtyard,
- * monumental South Gatehouse, scaled central well, beveled wall masonry, meadow grass & butterflies,
- * and overhead plan verification.
+ * Single continuous first-person exploration camera placed inside the 40m × 40m Iron Lion courtyard.
+ *
+ * Features:
+ * - Natural human eye-level height (1.70m above terrain heightfield)
+ * - Natural 90° horizontal FOV (FOVMODE_HORIZONTAL_FIXED — zero fisheye distortion!)
+ * - Pointer lock mouse look (left-click to capture, ESC to release) + smooth drag-look fallback
+ *   so looking around still works inside restricted iframe previews
+ * - Clamped vertical pitch (±75.6°) to prevent camera flipping
+ * - Smooth normalized WASD & Arrow-key movement relative to camera facing direction
+ * - Lightweight exact geometric collisions against curtain walls, stepped buttresses,
+ *   corner bastion towers, projecting South Gatehouse piers/doors, central well curb, and tall boulders
+ * - Zero automatic orbiting, zero auto-rotation, zero preset camera jumps
  */
-export const CAMERA_PRESETS: Record<CameraPresetId, CameraPresetSpec> = {
-  overview: {
-    id: 'overview',
-    label: 'Overview',
-    // Interior elevated NE angle matching the approved reference composition:
-    // completely enclosed inside the 40×40 courtyard — full gatehouse & corner keeps uncropped with sky above!
-    alpha: 1.0,
-    beta: 1.28,
-    radius: 29.2,
-    target: new Vector3(-0.8, 5.4, -7.2),
-  },
-  gate: {
-    id: 'gate',
-    label: 'South Gate',
-    // Centered framing of the monumental wide flat-topped South Gatehouse, Lion shield, portcullis & oak doors
-    alpha: 1.54,
-    beta: 1.38,
-    radius: 17.5,
-    target: new Vector3(0, 6.2, -18.5),
-  },
-  well: {
-    id: 'well',
-    label: 'Central Well',
-    // Elevated front-3/4 view peering beneath the gable eave over the stone curb so the
-    // full well structure stays framed while revealing the reflective water surface at y=-2.20m
-    alpha: 1.32,
-    beta: 0.52,
-    radius: 6.8,
-    target: new Vector3(0, 0.85, 0),
-  },
-  walls: {
-    id: 'walls',
-    label: 'Walls & Relief',
-    // Interior angle showcasing flat-topped crenellated corner keep, stepped buttresses & timber wall-walk
-    alpha: -0.45,
-    beta: 1.24,
-    radius: 22.0,
-    target: new Vector3(-11.0, 8.2, -5.0),
-  },
-  meadow: {
-    id: 'meadow',
-    label: 'Meadow',
-    // Low natural eye-level view across dense golden-olive grass, wildflowers, cobbled crossroad & butterflies
-    alpha: 1.08,
-    beta: 1.46,
-    radius: 9.6,
-    target: new Vector3(1.2, 0.72, 1.4),
-  },
-  plan: {
-    id: 'plan',
-    label: 'Top-Down Plan',
-    // High vertical aerial view verifying all FOUR continuous connected walls, 4 corner towers & cruciform paths
-    alpha: Math.PI * 0.5,
-    beta: 0.08,
-    radius: 78.0,
-    target: new Vector3(0, 0, -0.5),
-  },
-};
-
 export class CameraController {
-  public readonly camera: ArcRotateCamera;
-  private tweenActive = false;
-  private tweenElapsed = 0;
-  private tweenDuration = 0.72;
-  private startAlpha = 0;
-  private startBeta = 0;
-  private startRadius = 0;
-  private startTarget = new Vector3();
-  private endAlpha = 0;
-  private endBeta = 0;
-  private endRadius = 0;
-  private endTarget = new Vector3();
-  private readonly scene: Scene;
-  private activePreset: CameraPresetId = 'overview';
+  public readonly camera: FreeCamera;
 
-  constructor(scene: Scene, canvas: HTMLCanvasElement, initialPreset: CameraPresetId = 'overview') {
-    this.scene = scene;
-    const spec = CAMERA_PRESETS[initialPreset];
+  private readonly canvas: HTMLCanvasElement;
+  private readonly getHeight: (x: number, z: number) => number;
+  private readonly onPointerLockChange?: (locked: boolean) => void;
 
-    this.camera = new ArcRotateCamera(
-      'arena_orbit_camera',
-      spec.alpha,
-      spec.beta,
-      spec.radius,
-      spec.target.clone(),
-      scene,
-    );
-    this.camera.fov = 0.88; // ~50° cinematic natural lens
-    this.camera.minZ = 0.15;
-    this.camera.maxZ = 420;
+  private readonly eyeHeight = 1.7;
+  private readonly playerRadius = 0.56;
+  private readonly walkSpeed = 4.6;
+  private readonly sprintSpeed = 7.0;
+  private readonly lookSensitivity = 0.0021;
+  private readonly dragSensitivity = 0.0032;
+  private readonly minPitch = -1.32;
+  private readonly maxPitch = 1.32;
 
-    // Smooth responsive orbit controls
-    this.camera.inertia = 0.88;
-    this.camera.angularSensibilityX = 850;
-    this.camera.angularSensibilityY = 850;
-    this.camera.wheelPrecision = 18;
-    this.camera.panningSensibility = 120;
-    this.camera.pinchPrecision = 50;
+  private readonly spawnX = 0;
+  private readonly spawnZ = -13.0;
+  private readonly spawnYaw = 0; // +Z facing North across the meadow directly toward the central well
+  private readonly spawnPitch = 0.025;
 
-    // Prevent camera from diving underground or losing the castle
-    this.camera.lowerRadiusLimit = 2.8;
-    this.camera.upperRadiusLimit = 112;
-    this.camera.lowerBetaLimit = 0.06;
-    this.camera.upperBetaLimit = Math.PI / 2 - 0.03;
+  private yaw = 0;
+  private pitch = 0.025;
+  private posX = 0;
+  private posZ = -13.0;
+  private currentY = 1.7;
+  private velX = 0;
+  private velZ = 0;
 
-    this.camera.attachControl(canvas, true);
+  private readonly keys = new Set<string>();
+  private pointerLocked = false;
+  private isDragging = false;
+  private lastDragX = 0;
+  private lastDragY = 0;
 
-    // Cancel tween immediately if user grabs the camera
-    const cancelTween = () => {
-      this.tweenActive = false;
-    };
-    canvas.addEventListener('pointerdown', cancelTween);
-    canvas.addEventListener('wheel', cancelTween, { passive: true });
-    this.cleanupListeners = () => {
-      canvas.removeEventListener('pointerdown', cancelTween);
-      canvas.removeEventListener('wheel', cancelTween);
-    };
-
-    scene.activeCamera = this.camera;
-  }
-
+  private readonly boxes: ObstacleBox[] = [];
+  private readonly circles: ObstacleCircle[] = [];
   private readonly cleanupListeners: () => void;
 
-  public goToPreset(id: CameraPresetId, instant = false): void {
-    const spec = CAMERA_PRESETS[id];
-    this.activePreset = id;
+  constructor(scene: Scene, canvas: HTMLCanvasElement, options: FirstPersonOptions) {
+    this.canvas = canvas;
+    this.getHeight = options.getHeight;
+    this.onPointerLockChange = options.onPointerLockChange;
 
-    if (instant) {
-      this.tweenActive = false;
-      this.camera.alpha = spec.alpha;
-      this.camera.beta = spec.beta;
-      this.camera.radius = spec.radius;
-      this.camera.target.copyFrom(spec.target);
-      return;
+    this.buildColliders(options.rockObstacles ?? []);
+
+    this.posX = this.spawnX;
+    this.posZ = this.spawnZ;
+    this.yaw = this.spawnYaw;
+    this.pitch = this.spawnPitch;
+    this.currentY = this.getHeight(this.posX, this.posZ) + this.eyeHeight;
+
+    this.camera = new FreeCamera(
+      'arena_fp_camera',
+      new Vector3(this.posX, this.currentY, this.posZ),
+      scene,
+    );
+    // Horizontal-fixed 90° FOV keeps a crisp natural 85–95° FPS lens without vertical-FOV fisheye!
+    this.camera.fovMode = Camera.FOVMODE_HORIZONTAL_FIXED;
+    this.camera.fov = (90 * Math.PI) / 180;
+    this.camera.minZ = 0.08;
+    this.camera.maxZ = 420;
+    // Babylon.js applies Euler rotation in YXZ order (yaw -> pitch -> roll) by default
+    this.camera.rotation.set(this.pitch, this.yaw, 0);
+    // Detach Babylon's built-in camera handlers so our unified WASD/Arrow + pointer-lock controller owns input cleanly
+    this.camera.inputs.clear();
+
+    scene.activeCamera = this.camera;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const code = e.code;
+      if (
+        code === 'KeyW' ||
+        code === 'KeyA' ||
+        code === 'KeyS' ||
+        code === 'KeyD' ||
+        code === 'ArrowUp' ||
+        code === 'ArrowDown' ||
+        code === 'ArrowLeft' ||
+        code === 'ArrowRight' ||
+        code === 'ShiftLeft' ||
+        code === 'ShiftRight'
+      ) {
+        // Ignore movement keys if typing inside any form control
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        this.keys.add(code);
+        if (code.startsWith('Arrow')) {
+          e.preventDefault();
+        }
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      this.keys.delete(e.code);
+    };
+
+    const clearKeys = () => {
+      this.keys.clear();
+      this.isDragging = false;
+    };
+
+    const handlePointerLockChange = () => {
+      this.pointerLocked = document.pointerLockElement === this.canvas;
+      if (this.pointerLocked) {
+        this.isDragging = false;
+      }
+      this.onPointerLockChange?.(this.pointerLocked);
+    };
+
+    const handlePointerLockError = () => {
+      this.pointerLocked = false;
+      this.onPointerLockChange?.(false);
+    };
+
+    const handleMouseMove = (e: MouseEvent) => {
+      if (this.pointerLocked) {
+        this.yaw += e.movementX * this.lookSensitivity;
+        this.pitch = clamp(this.pitch + e.movementY * this.lookSensitivity, this.minPitch, this.maxPitch);
+      } else if (this.isDragging) {
+        const dx = e.clientX - this.lastDragX;
+        const dy = e.clientY - this.lastDragY;
+        this.lastDragX = e.clientX;
+        this.lastDragY = e.clientY;
+        this.yaw += dx * this.dragSensitivity;
+        this.pitch = clamp(this.pitch + dy * this.dragSensitivity, this.minPitch, this.maxPitch);
+      }
+    };
+
+    const handlePointerDown = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      this.lastDragX = e.clientX;
+      this.lastDragY = e.clientY;
+      this.isDragging = true;
+      // Left-click captures pointer when not already locked (gracefully ignored if iframe blocks lock)
+      if (!this.pointerLocked && document.pointerLockElement !== this.canvas) {
+        this.requestPointerLock();
+      }
+    };
+
+    const handlePointerUp = () => {
+      this.isDragging = false;
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', clearKeys);
+    document.addEventListener('visibilitychange', clearKeys);
+    document.addEventListener('pointerlockchange', handlePointerLockChange);
+    document.addEventListener('pointerlockerror', handlePointerLockError);
+    document.addEventListener('mousemove', handleMouseMove);
+    canvas.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('pointerup', handlePointerUp);
+
+    this.cleanupListeners = () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', clearKeys);
+      document.removeEventListener('visibilitychange', clearKeys);
+      document.removeEventListener('pointerlockchange', handlePointerLockChange);
+      document.removeEventListener('pointerlockerror', handlePointerLockError);
+      document.removeEventListener('mousemove', handleMouseMove);
+      canvas.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('pointerup', handlePointerUp);
+    };
+  }
+
+  /** Builds exact lightweight architectural collision bounds directly from ARENA_DIM. */
+  private buildColliders(rockObstacles: ObstacleCircle[]): void {
+    const half = ARENA_DIM.halfInterior; // 20m
+
+    // 1. Projecting South Gatehouse solid masonry piers + closed doors (-Z wall, frontZ = +1.65m -> z = -18.35m)
+    const gateHalfW = ARENA_DIM.gate.blockWidth * 0.5 + 0.28; // includes battered plinth
+    this.boxes.push({
+      minX: -gateHalfW,
+      maxX: gateHalfW,
+      minZ: -half - 2.0,
+      maxZ: -half + 1.68,
+    });
+
+    // 2. Four projecting flat-topped crenellated corner bastion towers (centered at ±20.85, plinth width 7.44m)
+    const towerInner = half + 0.85 - (ARENA_DIM.cornerTowerSize + 0.64) * 0.5; // ~17.13m
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        this.boxes.push({
+          minX: sx < 0 ? -half - 4 : towerInner,
+          maxX: sx < 0 ? -towerInner : half + 4,
+          minZ: sz < 0 ? -half - 4 : towerInner,
+          maxZ: sz < 0 ? -towerInner : half + 4,
+        });
+      }
     }
 
-    this.startAlpha = this.camera.alpha;
-    this.startBeta = this.camera.beta;
-    this.startRadius = this.camera.radius;
-    this.startTarget.copyFrom(this.camera.target);
+    // 3. Stepped battered interior curtain wall buttresses
+    const bw = ARENA_DIM.buttressWidth * 0.5;
+    const bd = ARENA_DIM.buttressDepth + 0.14;
+    for (const bx of [-11.5, 11.5]) {
+      // South wall
+      this.boxes.push({ minX: bx - bw, maxX: bx + bw, minZ: -half - 0.5, maxZ: -half + bd });
+    }
+    for (const bPos of [-11.2, -3.7, 3.7, 11.2]) {
+      // North wall
+      this.boxes.push({ minX: bPos - bw, maxX: bPos + bw, minZ: half - bd, maxZ: half + 0.5 });
+      // West wall
+      this.boxes.push({ minX: -half - 0.5, maxX: -half + bd, minZ: bPos - bw, maxZ: bPos + bw });
+      // East wall
+      this.boxes.push({ minX: half - bd, maxX: half + 0.5, minZ: bPos - bw, maxZ: bPos + bw });
+    }
 
-    // Shortest angular path for alpha rotation
-    let dAlpha = ((spec.alpha - this.startAlpha + Math.PI) % (Math.PI * 2)) - Math.PI;
-    if (dAlpha < -Math.PI) dAlpha += Math.PI * 2;
-    this.endAlpha = this.startAlpha + dAlpha;
-    this.endBeta = spec.beta;
-    this.endRadius = spec.radius;
-    this.endTarget.copyFrom(spec.target);
+    // 4. Central limestone well curb (exact outer radius 1.52m — prevents entering shaft or clipping timber posts)
+    this.circles.push({ x: 0, z: 0, radius: ARENA_DIM.well.outerRadius, height: ARENA_DIM.well.curbHeight });
 
-    this.tweenElapsed = 0;
-    this.tweenActive = true;
+    // 5. Tall natural limestone boulders (flat slabs and small pebbles remain freely walkable)
+    for (const r of rockObstacles) {
+      if (r.height > 0.25 && r.radius > 0.34) {
+        this.circles.push({ x: r.x, z: r.z, radius: r.radius * 0.85, height: r.height });
+      }
+    }
   }
 
+  public requestPointerLock(): void {
+    try {
+      const req = this.canvas.requestPointerLock?.() as unknown as Promise<void> | undefined;
+      if (req && typeof req.catch === 'function') {
+        req.catch(() => {
+          // Silently keep drag-look fallback when pointer lock is blocked by browser/iframe
+        });
+      }
+    } catch {
+      // Safe fallback
+    }
+  }
+
+  public exitPointerLock(): void {
+    try {
+      if (document.pointerLockElement) {
+        document.exitPointerLock?.();
+      }
+    } catch {
+      // Safe no-op
+    }
+  }
+
+  public isPointerLocked(): boolean {
+    return this.pointerLocked;
+  }
+
+  /** Returns the player to the courtyard starting position facing the central well (no preset tour). */
   public reset(): void {
-    this.goToPreset('overview');
+    this.posX = this.spawnX;
+    this.posZ = this.spawnZ;
+    this.yaw = this.spawnYaw;
+    this.pitch = this.spawnPitch;
+    this.velX = 0;
+    this.velZ = 0;
+    this.currentY = this.getHeight(this.posX, this.posZ) + this.eyeHeight;
+    this.camera.position.set(this.posX, this.currentY, this.posZ);
+    this.camera.rotation.set(this.pitch, this.yaw, 0);
   }
 
-  public getActivePreset(): CameraPresetId {
-    return this.activePreset;
+  private resolveCollisions(): void {
+    const r = this.playerRadius;
+    const innerLimit = ARENA_DIM.halfInterior - ARENA_DIM.plinthDepth - r;
+
+    // Curtain wall outer perimeter clamp
+    this.posX = clamp(this.posX, -innerLimit, innerLimit);
+    this.posZ = clamp(this.posZ, -innerLimit, innerLimit);
+
+    // Resolve architectural box colliders (gatehouse, corner keeps, buttresses)
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < this.boxes.length; i++) {
+        const b = this.boxes[i];
+        const closestX = clamp(this.posX, b.minX, b.maxX);
+        const closestZ = clamp(this.posZ, b.minZ, b.maxZ);
+        const dx = this.posX - closestX;
+        const dz = this.posZ - closestZ;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < r * r) {
+          if (d2 > 1e-6) {
+            const d = Math.sqrt(d2);
+            const push = r - d;
+            this.posX += (dx / d) * push;
+            this.posZ += (dz / d) * push;
+          } else {
+            // Inside box fallback: push out along nearest face
+            const left = Math.abs(this.posX - b.minX);
+            const right = Math.abs(b.maxX - this.posX);
+            const bottom = Math.abs(this.posZ - b.minZ);
+            const top = Math.abs(b.maxZ - this.posZ);
+            const m = Math.min(left, right, bottom, top);
+            if (m === left) this.posX = b.minX - r;
+            else if (m === right) this.posX = b.maxX + r;
+            else if (m === bottom) this.posZ = b.minZ - r;
+            else this.posZ = b.maxZ + r;
+          }
+        }
+      }
+
+      // Resolve circular colliders (central well curb + tall boulders)
+      for (let i = 0; i < this.circles.length; i++) {
+        const c = this.circles[i];
+        const minDist = c.radius + r;
+        const dx = this.posX - c.x;
+        const dz = this.posZ - c.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < minDist * minDist) {
+          if (d2 > 1e-6) {
+            const d = Math.sqrt(d2);
+            this.posX = c.x + (dx / d) * minDist;
+            this.posZ = c.z + (dz / d) * minDist;
+          } else {
+            this.posZ = c.z - minDist;
+          }
+        }
+      }
+
+      // Keep strictly inside outer wall perimeter after any push-out
+      this.posX = clamp(this.posX, -innerLimit, innerLimit);
+      this.posZ = clamp(this.posZ, -innerLimit, innerLimit);
+    }
   }
 
   public update(dt: number): void {
-    if (!this.tweenActive) return;
-    this.tweenElapsed += dt;
-    const t = Math.min(1, this.tweenElapsed / this.tweenDuration);
-    // Smooth cubic ease-out settling
-    const ease = 1 - Math.pow(1 - t, 3);
+    // Camera horizontal forward & right basis vectors derived directly from yaw
+    const sinY = Math.sin(this.yaw);
+    const cosY = Math.cos(this.yaw);
 
-    this.camera.alpha = this.startAlpha + (this.endAlpha - this.startAlpha) * ease;
-    this.camera.beta = this.startBeta + (this.endBeta - this.startBeta) * ease;
-    this.camera.radius = this.startRadius + (this.endRadius - this.startRadius) * ease;
-    Vector3.LerpToRef(this.startTarget, this.endTarget, ease, this.camera.target);
+    let inputFwd = 0;
+    let inputRight = 0;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) inputFwd += 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) inputFwd -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) inputRight += 1;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) inputRight -= 1;
 
-    if (t >= 1) {
-      this.tweenActive = false;
+    // Normalize diagonal input so diagonal movement NEVER moves faster than cardinal movement
+    const inputLen = Math.hypot(inputFwd, inputRight);
+    if (inputLen > 1) {
+      inputFwd /= inputLen;
+      inputRight /= inputLen;
     }
+
+    const sprinting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const speed = sprinting ? this.sprintSpeed : this.walkSpeed;
+
+    // Babylon left-handed Y-up: yaw=0 faces +Z, right vector is (+cosY, 0, -sinY)
+    const targetVx = (sinY * inputFwd + cosY * inputRight) * speed;
+    const targetVz = (cosY * inputFwd - sinY * inputRight) * speed;
+
+    const damp = 1 - Math.exp(-12 * dt);
+    this.velX += (targetVx - this.velX) * damp;
+    this.velZ += (targetVz - this.velZ) * damp;
+
+    if (Math.abs(this.velX) > 1e-4 || Math.abs(this.velZ) > 1e-4) {
+      this.posX += this.velX * dt;
+      this.posZ += this.velZ * dt;
+      this.resolveCollisions();
+    }
+
+    // Smoothly track human eye-level height above the undulating courtyard meadow
+    const targetY = this.getHeight(this.posX, this.posZ) + this.eyeHeight;
+    this.currentY += (targetY - this.currentY) * (1 - Math.exp(-14 * dt));
+
+    this.camera.position.set(this.posX, this.currentY, this.posZ);
+    this.camera.rotation.set(this.pitch, this.yaw, 0);
   }
 
   public dispose(): void {
+    this.exitPointerLock();
     this.cleanupListeners();
     this.camera.dispose();
   }

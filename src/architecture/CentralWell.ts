@@ -212,6 +212,7 @@ export function buildCentralWell(scene: Scene, materials: MaterialLibrary): Cent
   const postBaseY = 0.06;
   const postH = w.postHeight - postBaseY;
 
+  let timberIdx = 0;
   const addTimber = (
     name: string,
     bw: number,
@@ -224,7 +225,11 @@ export function buildCentralWell(scene: Scene, materials: MaterialLibrary): Cent
     ry = 0,
     rz = 0,
   ) => {
-    const m = createBeveledBoxMesh(scene, name, bw, bh, bd, Math.min(0.025, bw * 0.2), 2.8);
+    // Deterministic plank-interior offset (avoids dark seam edge at u=0 on narrow beams/posts)
+    const uOff = (0.09 + ((timberIdx * 0.27) % 0.78));
+    const vOff = (timberIdx * 0.37) % 1.0;
+    timberIdx++;
+    const m = createBeveledBoxMesh(scene, name, bw, bh, bd, Math.min(0.025, bw * 0.2), 2.8, 0, 1, uOff, vOff);
     m.position.set(lx, ly, lz);
     m.rotation.set(rx, ry, rz);
     return register(m, materials.oakTimber);
@@ -261,7 +266,7 @@ export function buildCentralWell(scene: Scene, materials: MaterialLibrary): Cent
     }
   }
 
-  // Gable wood infill
+  // Gable wood infill (offset UVs between sides so both gables have unique aged planks)
   for (const side of [-1, 1]) {
     const tri = new Mesh(`well_gable_${side}`, scene);
     const gx = side * (postX + 0.02);
@@ -270,19 +275,33 @@ export function buildCentralWell(scene: Scene, materials: MaterialLibrary): Cent
     const idx = side === 1 ? [0, 1, 2] : [0, 2, 1];
     const norms: number[] = [];
     VertexData.ComputeNormals(pos, idx, norms);
+    const gOffU = side === 1 ? 0.37 : 0.0;
+    const gOffV = side === 1 ? 0.29 : 0.0;
     const vd = new VertexData();
     vd.positions = pos;
     vd.indices = idx;
     vd.normals = norms;
-    vd.uvs = [0, 0, 1, 0, 0.5, 1];
+    vd.uvs = [gOffU, gOffV, 1 + gOffU, gOffV, 0.5 + gOffU, 1 + gOffV];
     vd.applyToMesh(tri, false);
     register(tri, materials.oakDoor);
   }
 
-  // Weathered shingle gable roof slopes + ridge cap
+  // Weathered shingle gable roof slopes + ridge cap (offset opposite slope so shakes never mirror)
   const roofW = postX * 2 + 1.42;
   for (const zSide of [-1, 1]) {
-    const deck = createBeveledBoxMesh(scene, `well_roof_${zSide}`, roofW, 0.11, slopeLen + 0.2, 0.024, 3.4);
+    const deck = createBeveledBoxMesh(
+      scene,
+      `well_roof_${zSide}`,
+      roofW,
+      0.11,
+      slopeLen + 0.2,
+      0.024,
+      3.4,
+      0,
+      1,
+      zSide === 1 ? 0.41 : 0.0,
+      zSide === 1 ? 0.23 : 0.0,
+    );
     deck.position.set(0, (w.postHeight + roofPeakY) * 0.5 + 0.02, zSide * 0.72);
     deck.rotation.x = zSide * slopeAngle;
     register(deck, materials.roofShingles);

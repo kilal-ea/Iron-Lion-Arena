@@ -76,8 +76,13 @@ export class LightingSystem {
   private createShadowGenerator(mapSize: number): ShadowGenerator {
     const sg = new ShadowGenerator(mapSize, this.sunLight);
     sg.usePercentageCloserFiltering = true;
+    const fq = QUALITY_PROFILES[this.currentQuality].shadowFilterQuality;
     sg.filteringQuality =
-      mapSize >= 2048 ? ShadowGenerator.QUALITY_MEDIUM : ShadowGenerator.QUALITY_LOW;
+      fq === 'high'
+        ? ShadowGenerator.QUALITY_HIGH
+        : fq === 'medium'
+          ? ShadowGenerator.QUALITY_MEDIUM
+          : ShadowGenerator.QUALITY_LOW;
     sg.bias = 0.00075;
     sg.normalBias = 0.04;
     sg.darkness = 0.03;

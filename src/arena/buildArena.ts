@@ -3,7 +3,6 @@ import { createEngine } from '../engine/createEngine';
 import {
   QUALITY_PROFILES,
   type ArenaStats,
-  type CameraPresetId,
   type LightingPreset,
   type QualityTier,
   type RendererBackend,
@@ -21,9 +20,10 @@ import { CameraController } from '../camera/CameraController';
 
 export interface ArenaController {
   backend: RendererBackend;
-  setCameraPreset: (preset: CameraPresetId) => void;
   setLightingPreset: (preset: LightingPreset) => void;
   setQuality: (tier: QualityTier) => void;
+  requestPointerLock: () => void;
+  exitPointerLock: () => void;
   resetCamera: () => void;
   getStats: () => ArenaStats;
   getButterflyPositions: () => { x: number; y: number; z: number; state: string; wingAngle: number }[];
@@ -33,13 +33,16 @@ export interface ArenaController {
 export interface ArenaBuildCallbacks {
   onProgress?: (label: string) => void;
   onStats?: (stats: ArenaStats) => void;
+  onPointerLockChange?: (locked: boolean) => void;
   onContextLost?: () => void;
   onContextRestored?: () => void;
 }
 
 /**
- * Orchestrates engine creation, fast synchronous PBR textures, modular 40m × 40m castle courtyard,
- * dense thin-instanced meadow grass & wildflowers, living animated butterflies, and calibrated lighting.
+ * Orchestrates engine creation, PBR materials, modular 40m × 40m castle courtyard,
+ * spatial-chunked multi-LOD thin-blade grass with GPU wind, free-flight sculpted butterflies,
+ * single continuous first-person exploration camera with exact architectural collisions,
+ * and scalable Low / Medium / High / Ultra quality profiles.
  */
 export async function buildIronLionArena(
   canvas: HTMLCanvasElement,
@@ -57,11 +60,11 @@ export async function buildIronLionArena(
   scene.clearColor = new Color4(0.11, 0.12, 0.14, 1);
   scene.useRightHandedSystem = false;
 
-  // Yield briefly so the loading overlay renders cleanly
   await new Promise((r) => requestAnimationFrame(r));
 
   callbacks.onProgress?.('Preparing limestone, oak, and iron materials');
   const materials = new MaterialLibrary(scene);
+  materials.setGroundQuality(profile.groundAnisotropy, profile.groundTexSize);
   await new Promise((r) => requestAnimationFrame(r));
 
   callbacks.onProgress?.('Building 40m × 40m castle courtyard');
@@ -77,9 +80,11 @@ export async function buildIronLionArena(
   const vegetation = buildVegetationSystem(
     scene,
     materials,
-    profile.grassDensity,
+    profile,
     floor.getHeight,
     floor.isOnPath,
+    floor.rocks.getRockClearance,
+    floor.rocks.getRockEdgeBias,
   );
   const butterflies = buildButterflySystem(
     scene,
@@ -88,8 +93,12 @@ export async function buildIronLionArena(
     vegetation.flowerAnchors,
   );
 
-  callbacks.onProgress?.('Calibrating daylight and shadows');
-  const cameraController = new CameraController(scene, canvas, 'overview');
+  callbacks.onProgress?.('Calibrating daylight and first-person camera');
+  const cameraController = new CameraController(scene, canvas, {
+    getHeight: floor.getHeight,
+    rockObstacles: floor.rocks.footprints,
+    onPointerLockChange: callbacks.onPointerLockChange,
+  });
   const lighting = new LightingSystem(scene, cameraController.camera, initialLighting, initialQuality);
 
   lighting.registerShadowCasters([
@@ -98,14 +107,12 @@ export async function buildIronLionArena(
     ...well.shadowCasters,
   ]);
 
-  const totalInstances =
+  const staticInstances =
     floor.instanceCount +
     outer.instanceCount +
     walls.instanceCount +
-    well.instanceCount +
-    vegetation.instanceCount;
+    well.instanceCount;
 
-  // Start the render loop immediately without blocking on scene.whenReadyAsync()
   let lastFrameTime = performance.now();
   let statsTimer = 0;
   let renderedFrames = 0;
@@ -126,7 +133,7 @@ export async function buildIronLionArena(
     try {
       cameraController.update(dt);
       well.updateWater(dt);
-      vegetation.update(dt);
+      vegetation.update(dt, cameraController.camera.position);
       butterflies.update(dt);
       scene.render();
     } catch (err) {
@@ -150,14 +157,13 @@ export async function buildIronLionArena(
         backend,
         triangleCount: Math.round(scene.getActiveIndices() / 3),
         meshCount: scene.meshes.length,
-        instanceCount: totalInstances,
+        instanceCount: staticInstances + vegetation.instanceCount,
         butterflyCount: butterflies.count,
         fps: Math.round(engine.getFps()),
       });
     }
   });
 
-  // Resolve loading screen smoothly once textures load and first 2 frames draw (or 2.5s cap)
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
     Promise.all([firstFramesPromise, materials.ready]),
@@ -171,21 +177,23 @@ export async function buildIronLionArena(
     backend,
     triangleCount: Math.round(scene.getActiveIndices() / 3),
     meshCount: scene.meshes.length,
-    instanceCount: totalInstances,
+    instanceCount: staticInstances + vegetation.instanceCount,
     butterflyCount: butterflies.count,
     fps: Math.round(engine.getFps()),
   });
 
   return {
     backend,
-    setCameraPreset: (preset) => cameraController.goToPreset(preset),
     setLightingPreset: (preset) => lighting.applyPreset(preset),
     setQuality: (tier) => {
       const next = QUALITY_PROFILES[tier];
+      materials.setGroundQuality(next.groundAnisotropy, next.groundTexSize);
       lighting.setQuality(tier);
-      vegetation.setDensity(next.grassDensity);
+      vegetation.applyQuality(next);
       butterflies.setCount(next.butterflyCount);
     },
+    requestPointerLock: () => cameraController.requestPointerLock(),
+    exitPointerLock: () => cameraController.exitPointerLock(),
     resetCamera: () => cameraController.reset(),
     getStats,
     getButterflyPositions: () => butterflies.getPositions(),

@@ -393,10 +393,26 @@ export function alignWoodGrainUVs(mesh: Mesh, axis: 'x' | 'z'): void {
 }
 
 /**
+ * Shifts all UV coordinates on a mesh by (du, dv) so repeated wooden beams, doors, or gables
+ * sample distinct knots, rings, and weathering patterns without extra materials or draw calls.
+ */
+export function offsetMeshUVs(mesh: Mesh, du: number, dv: number): void {
+  const uvs = mesh.getVerticesData(VertexBuffer.UVKind);
+  if (!uvs) return;
+  const out = new Float32Array(uvs.length);
+  for (let i = 0; i < uvs.length; i += 2) {
+    out[i] = uvs[i] + du;
+    out[i + 1] = uvs[i + 1] + dv;
+  }
+  mesh.setVerticesData(VertexBuffer.UVKind, out, false);
+}
+
+/**
  * Bakes subtle world-space wood weathering & indirect occlusion into vertex colors on merged
  * timber/door/shingle meshes (100% WebGPU & WebGL2 compatible, zero runtime shader cost!):
- * - Breaks up repetition across long 35m wall-walk decks and rails with warm/cool aging patches
- * - Darkens damp wood near ground level (y < 1.2m) and shaded undersides under eaves/decks
+ * - Breaks up repetition across long 35m wall-walk decks, beams, and doors with warm/cool aging shifts
+ * - Darkens damp wood near ground level (y < 1.35m) with a faint mossy-olive weathering trace
+ * - Adds subtle sun-bleached silvering on upward-facing exposed planks and AO on undersides
  */
 export function applyWoodWeatheringVertexColors(
   mesh: Mesh,
@@ -419,23 +435,29 @@ export function applyWoodWeatheringVertexColors(
     const wz = lx * m[2] + ly * m[6] + lz * m[10] + m[14];
     const ny = norms ? norms[i * 3 + 1] : 0;
 
-    // Macro aging shift across 3-9m spans so beams & planks never look uniformly painted
-    const macro = fbm2D(wx * 0.19 + wz * 0.15 + 3.1, wy * 0.24 - wz * 0.11 + 6.7, 3, 619);
-    const fine = fbm2D(wx * 0.55 - wz * 0.42 + 8.3, wy * 0.48 + 1.4, 2, 751);
+    // Macro & mid-scale aging variation across beams, posts, doors, and rails
+    const macro = fbm2D(wx * 0.21 + wz * 0.17 + 3.1, wy * 0.26 - wz * 0.13 + 6.7, 3, 619);
+    const fine = fbm2D(wx * 0.62 - wz * 0.49 + 8.3, wy * 0.54 + 1.4, 2, 751);
 
-    // Subtle ground dampness darkening at door bases & well posts
-    const damp = 1 - smoothRange(0.0, 1.1, wy);
-    // Subtle sun-bleached pale silvering on upward-facing exposed planks
-    const topBleach = ny > 0.5 ? 0.06 * macro : 0;
-    // Slight shadow darkening on undersides of decks/eaves/braces
-    const underside = ny < -0.5 ? 0.14 : 0;
+    // Stronger ground dampness darkening & subtle mossy trace at door bases & well posts
+    const damp = 1 - smoothRange(0.0, 1.35, wy);
+    const moss = damp * clamp(fine * 1.15 - 0.35, 0, 0.7);
+    // Sun-bleached pale silvering on upward-facing exposed planks/rails
+    const topBleach = ny > 0.5 ? 0.08 * (0.4 + macro * 0.6) : 0;
+    // Slight shadow darkening on undersides of decks, beams, eaves & braces
+    const underside = ny < -0.5 ? 0.18 : 0;
     const underDeck =
-      wy < underWalkY && wy > underWalkY - 1.6 ? (1 - smoothRange(underWalkY - 1.6, underWalkY, wy)) * 0.08 : 0;
+      wy < underWalkY && wy > underWalkY - 1.65 ? (1 - smoothRange(underWalkY - 1.65, underWalkY, wy)) * 0.1 : 0;
 
-    const ao = clamp(0.96 - damp * 0.18 - underside - underDeck + (macro - 0.5) * 0.12 + (fine - 0.5) * 0.06, 0.62, 1.0);
-    const r = clamp((0.97 + topBleach * 0.6 + (macro - 0.5) * 0.06) * ao, 0.56, 1.0);
-    const g = clamp((0.95 + topBleach * 0.7 + (macro - 0.5) * 0.04) * ao, 0.55, 1.0);
-    const b = clamp((0.92 + topBleach * 0.9 + (fine - 0.5) * 0.04) * ao, 0.52, 0.98);
+    const ao = clamp(
+      0.95 - damp * 0.24 - underside - underDeck + (macro - 0.5) * 0.16 + (fine - 0.5) * 0.09,
+      0.56,
+      1.0,
+    );
+    const cool = (macro - 0.5) * 0.06;
+    const r = clamp((0.96 + topBleach * 0.7 + cool - moss * 0.08) * ao, 0.5, 1.0);
+    const g = clamp((0.95 + topBleach * 0.75 + cool * 0.4 + moss * 0.03) * ao, 0.5, 1.0);
+    const b = clamp((0.92 + topBleach * 0.9 - cool * 0.5 - moss * 0.1) * ao, 0.46, 0.98);
 
     cols[i * 4] = r;
     cols[i * 4 + 1] = g;

@@ -3,6 +3,7 @@ import {
   MeshBuilder,
   TransformNode,
   Vector3,
+  VertexBuffer,
   type Scene,
 } from '@babylonjs/core';
 import { ARENA_DIM } from '../arena/dimensions';
@@ -12,6 +13,7 @@ import {
   applyStoneWeatheringVertexColors,
   applyWoodWeatheringVertexColors,
   createBeveledBoxMesh,
+  offsetMeshUVs,
 } from './beveledGeometry';
 import type { MaterialLibrary } from '../materials/MaterialLibrary';
 
@@ -71,12 +73,30 @@ function addArchedDoorway(
     const vy = springY + Math.sin(a) * (r * 0.92);
     addBox(`${prefix}_v_${i}`, 0.34, 0.3, 0.32, 0.045, parent, vx, vy, zOut, materials.carvedTrim, 0, 0, a - Math.PI * 0.5, 2.2);
   }
-  // Dark recessed oak door panel
-  addBox(`${prefix}_door_rect`, doorW - 0.04, springY - baseY, 0.12, 0.015, parent, cx, (baseY + springY) * 0.5, zDoor, materials.oakDoor, 0, 0, 0, 1.8);
+  // Dark recessed oak door panel with deterministic per-door UV offset
+  const dOffU = ((cx * 0.17 + baseY * 0.11 + prefix.length * 0.23) % 1 + 1) % 1;
+  const dOffV = ((prefix.charCodeAt(0) * 0.13 + prefix.charCodeAt(prefix.length - 1) * 0.19) % 1 + 1) % 1;
+  const doorRect = addBox(`${prefix}_door_rect`, doorW - 0.04, springY - baseY, 0.12, 0.015, parent, cx, (baseY + springY) * 0.5, zDoor, materials.oakDoor, 0, 0, 0, 1.8);
+  offsetMeshUVs(doorRect, dOffU, dOffV);
   const archTop = MeshBuilder.CreateCylinder(`${prefix}_door_arch`, { diameter: doorW - 0.04, height: 0.12, tessellation: 14 }, scene);
   archTop.rotation.x = Math.PI * 0.5;
   archTop.scaling.set(1, 1, 0.9);
   archTop.position.set(cx, springY, zDoor);
+  // Project planar (x, z_local -> y_world) UVs aligned seamlessly with the vertical door planks below
+  {
+    const aPos = archTop.getVerticesData(VertexBuffer.PositionKind);
+    if (aPos) {
+      const aUv = new Float32Array((aPos.length / 3) * 2);
+      const rectTopV = (springY - baseY) / 1.8 + dOffV;
+      for (let i = 0; i < aPos.length / 3; i++) {
+        const px = aPos[i * 3];
+        const pz = aPos[i * 3 + 2] * 0.9; // matches archTop.scaling.z
+        aUv[i * 2] = (px + (doorW - 0.04) * 0.5) / 1.8 + dOffU;
+        aUv[i * 2 + 1] = pz / 1.8 + rectTopV;
+      }
+      archTop.setVerticesData(VertexBuffer.UVKind, aUv, false);
+    }
+  }
   register(archTop, materials.oakDoor, parent);
 
   // Subtle horizontal wrought-iron door strap & handle ring
@@ -295,35 +315,44 @@ export function buildStoneWalls(scene: Scene, materials: MaterialLibrary): Stone
         ]
       : [{ cx: 0, len: 35.6 }];
 
-    for (const sp of walkSpans) {
-      // Heavy plank deck (UV aligned along beam length X)
-      const deck = addBox(`${w.name}_wdeck_${sp.cx}`, sp.len, 0.18, walkDepth, 0.025, wp, sp.cx, walkY, walkDepth * 0.5, materials.oakTimber, 0, 0, 0, 3.6);
+    for (let spi = 0; spi < walkSpans.length; spi++) {
+      const sp = walkSpans[spi];
+      const wBaseU = (wallOff + spi * 0.37) % 1;
+      // Heavy plank deck (UV aligned along beam length X, distinct per wall)
+      const deck = addBox(`${w.name}_wdeck_${sp.cx}`, sp.len, 0.18, walkDepth, 0.025, wp, sp.cx, walkY, walkDepth * 0.5, materials.oakTimber, 0, 0, 0, 3.6, 0, 1, wBaseU, 0.08);
       alignWoodGrainUVs(deck, 'x');
-      // Front ledger rim beam (UV aligned along beam length X)
-      const beam = addBox(`${w.name}_wbeam_${sp.cx}`, sp.len, 0.22, 0.2, 0.025, wp, sp.cx, walkY - 0.14, walkDepth - 0.12, materials.oakTimber, 0, 0, 0, 3.2);
+      // Front ledger rim beam (UV aligned along beam length X, interior plank offset avoids seam edge)
+      const beam = addBox(`${w.name}_wbeam_${sp.cx}`, sp.len, 0.22, 0.2, 0.025, wp, sp.cx, walkY - 0.14, walkDepth - 0.12, materials.oakTimber, 0, 0, 0, 3.2, 0, 1, 0.34, (wBaseU + 0.19) % 1);
       alignWoodGrainUVs(beam, 'x');
       // Double horizontal timber safety guard rails running cleanly between towers
-      for (const ry of [walkY + 0.56, walkY + 1.08]) {
-        const rail = addBox(`${w.name}_wrail_${sp.cx}_${ry}`, sp.len, 0.12, 0.11, 0.018, wp, sp.cx, ry, walkDepth - 0.09, materials.oakTimber, 0, 0, 0, 3.4);
+      const railYs = [walkY + 0.56, walkY + 1.08];
+      for (let ryi = 0; ryi < railYs.length; ryi++) {
+        const ry = railYs[ryi];
+        const rail = addBox(`${w.name}_wrail_${sp.cx}_${ry}`, sp.len, 0.12, 0.11, 0.018, wp, sp.cx, ry, walkDepth - 0.09, materials.oakTimber, 0, 0, 0, 3.4, 0, 1, (0.58 + ryi * 0.23) % 1, (wBaseU + ryi * 0.41) % 1);
         alignWoodGrainUVs(rail, 'x');
       }
       // Angled timber knee struts, transverse cross-joists, iron bracket straps & vertical posts every 1.95m
       const halfSpan = sp.len * 0.5;
+      let postIdx = 0;
       for (let lx = -halfSpan + 0.65; lx <= halfSpan - 0.65; lx += 1.95) {
         const px = sp.cx + lx;
+        // Sample safely inside plank interiors (0.08..0.18 away from seam) with varied vertical grain offset
+        const pOffU = (0.09 + ((postIdx * 0.25 + spi * 0.12) % 0.8));
+        const pOffV = (postIdx * 0.31 + wallOff) % 1;
         // Vertical post (grain naturally runs along Y)
-        addBox(`${w.name}_wpost_${px}`, 0.16, 1.24, 0.16, 0.02, wp, px, walkY + 0.58, walkDepth - 0.09, materials.oakTimber, 0, 0, 0, 2.0);
+        addBox(`${w.name}_wpost_${px}`, 0.16, 1.24, 0.16, 0.02, wp, px, walkY + 0.58, walkDepth - 0.09, materials.oakTimber, 0, 0, 0, 2.0, 0, 1, pOffU, pOffV);
         // Transverse timber cross-joist projecting slightly past ledger rim (UV aligned along Z)
-        const joist = addBox(`${w.name}_wjoist_${px}`, 0.14, 0.16, walkDepth + 0.14, 0.018, wp, px, walkY - 0.14, walkDepth * 0.5 + 0.04, materials.oakTimber, 0, 0, 0, 2.2);
+        const joist = addBox(`${w.name}_wjoist_${px}`, 0.14, 0.16, walkDepth + 0.14, 0.018, wp, px, walkY - 0.14, walkDepth * 0.5 + 0.04, materials.oakTimber, 0, 0, 0, 2.2, 0, 1, (pOffU + 0.33) % 1, (pOffV + 0.47) % 1);
         alignWoodGrainUVs(joist, 'z');
         // Forged iron strap tying post & ledger rim
         const strap = MeshBuilder.CreateBox(`${w.name}_wiron_${px}`, { width: 0.2, height: 0.26, depth: 0.05 }, scene);
         strap.position.set(px, walkY - 0.14, walkDepth + 0.01);
         register(strap, materials.forgedIron, wp);
         // Sturdy diagonal timber knee brace anchored flush beneath outer deck ledger into stone corbel
-        addBox(`${w.name}_wbrace_${px}`, 0.22, 1.68, 0.24, 0.025, wp, px, walkY - 0.66, walkDepth * 0.44, materials.oakTimber, -0.78, 0, 0, 2.0);
+        addBox(`${w.name}_wbrace_${px}`, 0.22, 1.68, 0.24, 0.025, wp, px, walkY - 0.66, walkDepth * 0.44, materials.oakTimber, -0.78, 0, 0, 2.0, 0, 1, (pOffU + 0.55) % 1, (pOffV + 0.23) % 1);
         // Stone corbel pad anchoring bracket solidly into masonry
         addBox(`${w.name}_wcorb_${px}`, 0.3, 0.4, 0.32, 0.04, wp, px, walkY - 1.24, 0.14, materials.ashlarLowerWall, 0, 0, 0, 2.0, 0.014, 70 + Math.round(px));
+        postIdx++;
       }
     }
 

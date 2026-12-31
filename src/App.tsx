@@ -1,34 +1,35 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildIronLionArena, type ArenaController } from './arena/buildArena';
 import { ArenaHUD } from './components/ArenaHUD';
-import type {
-  CameraPresetId,
-  LightingPreset,
-  QualityTier,
-  RendererBackend,
-} from './engine/types';
+import { detectRecommendedQuality } from './engine/detectQuality';
+import type { LightingPreset, QualityTier, RendererBackend } from './engine/types';
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const controllerRef = useRef<ArenaController | null>(null);
+
+  const detected = useMemo(() => detectRecommendedQuality(), []);
 
   const [ready, setReady] = useState(false);
   const [progress, setProgress] = useState('Preparing arena courtyard');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
   const [backend, setBackend] = useState<RendererBackend>('WebGPU');
-  const [activePreset, setActivePreset] = useState<CameraPresetId>('overview');
   const [activeLighting, setActiveLighting] = useState<LightingPreset>('afternoon');
-  const [activeQuality, setActiveQuality] = useState<QualityTier>('medium');
+  const [activeQuality, setActiveQuality] = useState<QualityTier>(detected.tier);
+  const [isPointerLocked, setIsPointerLocked] = useState(false);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     let cancelled = false;
 
-    buildIronLionArena(canvas, 'medium', 'afternoon', {
+    buildIronLionArena(canvas, detected.tier, 'afternoon', {
       onProgress: (label) => {
         if (!cancelled) setProgress(label);
+      },
+      onPointerLockChange: (locked) => {
+        if (!cancelled) setIsPointerLocked(locked);
       },
       onContextLost: () => {
         if (!cancelled) setContextLost(true);
@@ -62,12 +63,7 @@ export default function App() {
       controllerRef.current?.dispose();
       controllerRef.current = null;
     };
-  }, []);
-
-  const handleSelectPreset = useCallback((preset: CameraPresetId) => {
-    setActivePreset(preset);
-    controllerRef.current?.setCameraPreset(preset);
-  }, []);
+  }, [detected.tier]);
 
   const handleSelectLighting = useCallback((lighting: LightingPreset) => {
     setActiveLighting(lighting);
@@ -79,8 +75,15 @@ export default function App() {
     controllerRef.current?.setQuality(tier);
   }, []);
 
+  const handleEnterExplore = useCallback(() => {
+    controllerRef.current?.requestPointerLock();
+  }, []);
+
+  const handleReleaseMouse = useCallback(() => {
+    controllerRef.current?.exitPointerLock();
+  }, []);
+
   const handleResetCamera = useCallback(() => {
-    setActivePreset('overview');
     controllerRef.current?.resetCamera();
   }, []);
 
@@ -89,18 +92,20 @@ export default function App() {
       <canvas
         ref={canvasRef}
         className="block h-full w-full touch-none outline-none"
-        aria-label="Interactive 3D view of the Iron Lion medieval combat arena"
+        aria-label="Interactive first-person 3D exploration of the Iron Lion medieval fortress courtyard"
       />
 
       {ready && !errorMsg && (
         <ArenaHUD
-          activePreset={activePreset}
           activeLighting={activeLighting}
           activeQuality={activeQuality}
+          detectedQuality={detected.tier}
           backend={backend}
-          onSelectPreset={handleSelectPreset}
+          isPointerLocked={isPointerLocked}
           onSelectLighting={handleSelectLighting}
           onSelectQuality={handleSelectQuality}
+          onEnterExplore={handleEnterExplore}
+          onReleaseMouse={handleReleaseMouse}
           onResetCamera={handleResetCamera}
         />
       )}

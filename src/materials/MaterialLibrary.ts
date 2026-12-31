@@ -12,6 +12,7 @@ import {
   generateRopeMaps,
   generateWaterRippleNormal,
 } from './textureGenerator';
+import { GrassWindPlugin } from './GrassWindPlugin';
 
 interface MaterialMapSet {
   albedo: Texture;
@@ -25,7 +26,6 @@ export class MaterialLibrary {
   public readonly carvedTrim: PBRMaterial;
   public readonly darkRecessStone: PBRMaterial;
   public readonly wellStone: PBRMaterial;
-  public readonly cobblePath: PBRMaterial;
   public readonly meadowGround: PBRMaterial;
   public readonly flagstoneSlab: PBRMaterial;
   public readonly oakDoor: PBRMaterial;
@@ -40,22 +40,28 @@ export class MaterialLibrary {
   public readonly wellWater: PBRMaterial;
   public readonly contactAo: PBRMaterial;
   public readonly waterNormal: BaseTexture;
+  public readonly grassWind: GrassWindPlugin;
   public readonly ready: Promise<void>;
 
+  private readonly scene: Scene;
   private readonly mapSets: MaterialMapSet[] = [];
   private readonly extraTextures: BaseTexture[] = [];
   private readonly materials: PBRMaterial[] = [];
   private readonly loadPromises: Promise<void>[] = [];
+  private readonly meadowMaps512: PbrMapSetLike;
+  private meadowMaps1024: PbrMapSetLike | null = null;
+  private currentMeadowSize: 512 | 1024 = 512;
 
   constructor(scene: Scene) {
-    // Load high-resolution seamless photographic PBR stone & cobble texture sets
+    this.scene = scene;
+    // Load high-resolution seamless photographic PBR stone texture sets
     // (eliminates expensive runtime 1024px procedural noise generation at startup)
     const wallMaps = this.loadPbrAsset(scene, '/assets/textures/limestone_wall', 'jpg');
     const plinthMaps = this.loadPbrAsset(scene, '/assets/textures/limestone_plinth', 'jpg');
     const trimMaps = this.loadPbrAsset(scene, '/assets/textures/limestone_trim', 'jpg');
-    const cobbleMaps = this.loadPbrAsset(scene, '/assets/textures/cobble_path', 'jpg');
 
     const meadowMaps = generateMeadowGroundMaps(scene, 512);
+    this.meadowMaps512 = meadowMaps;
     const oakMaps = generateOakWoodMaps(scene, 512, 6, 'door');
     const timberMaps = generateOakWoodMaps(scene, 512, 4, 'timber');
     const shingleMaps = generateRoofShingleMaps(scene, 512);
@@ -72,7 +78,6 @@ export class MaterialLibrary {
       wallMaps,
       plinthMaps,
       trimMaps,
-      cobbleMaps,
       meadowMaps,
       oakMaps,
       timberMaps,
@@ -119,35 +124,30 @@ export class MaterialLibrary {
     this.wellStone.albedoColor = new Color3(0.68, 0.66, 0.6);
     this.wellStone.environmentIntensity = 0.66;
 
-    // Continuous weathered cobblestone paths & circular well plaza
-    this.cobblePath = this.makePbr(scene, 'mat_cobble_path', cobbleMaps, 1.0, 1.0, 1.12, 0.9);
-    this.cobblePath.albedoColor = new Color3(1.04, 1.0, 0.94);
-    this.cobblePath.environmentIntensity = 0.74;
+    // Natural healthy green meadow turf base beneath 3D grass blades (soft repeat reduces tiling!)
+    this.meadowGround = this.makePbr(scene, 'mat_meadow_ground', meadowMaps, 6.0, 6.0, 0.78, 0.78);
+    this.meadowGround.albedoColor = new Color3(1.0, 1.06, 0.95);
+    this.meadowGround.environmentIntensity = 0.78;
 
-    // Natural courtyard meadow soil/turf base beneath 3D grass blades
-    this.meadowGround = this.makePbr(scene, 'mat_meadow_ground', meadowMaps, 9.0, 9.0, 1.05, 0.9);
-    this.meadowGround.albedoColor = new Color3(0.94, 0.96, 0.86);
-    this.meadowGround.environmentIntensity = 0.68;
+    // Weathered limestone fieldstone slabs & scree (reuses loaded limestone_trim PBR maps!)
+    this.flagstoneSlab = this.makePbr(scene, 'mat_flagstone', trimMaps, 0.95, 0.95, 0.96, 0.92);
+    this.flagstoneSlab.albedoColor = new Color3(0.84, 0.82, 0.76);
+    this.flagstoneSlab.environmentIntensity = 0.62;
 
-    // Weathered limestone stepping slabs & curb blocks
-    this.flagstoneSlab = this.makePbr(scene, 'mat_flagstone', trimMaps, 0.75, 0.75, 0.88, 0.86);
-    this.flagstoneSlab.albedoColor = new Color3(0.88, 0.85, 0.77);
-    this.flagstoneSlab.environmentIntensity = 0.72;
-
-    // Aged oak double doors, tower doors & well stave bucket
-    this.oakDoor = this.makePbr(scene, 'mat_oak_door', oakMaps, 1.0, 1.0, 1.32, 0.96);
-    this.oakDoor.albedoColor = new Color3(0.95, 0.9, 0.84);
-    this.oakDoor.environmentIntensity = 0.68;
+    // Aged oak double doors, tower doors & well stave bucket (matte weathered taupe-umber oak)
+    this.oakDoor = this.makePbr(scene, 'mat_oak_door', oakMaps, 1.0, 1.0, 1.05, 0.94);
+    this.oakDoor.albedoColor = new Color3(0.94, 0.92, 0.89);
+    this.oakDoor.environmentIntensity = 0.52;
 
     // Heavy structural sun-bleached oak timbers (wall-walk deck, rails, knee brackets & well frame)
-    this.oakTimber = this.makePbr(scene, 'mat_oak_timber', timberMaps, 1.0, 1.0, 1.36, 0.94);
-    this.oakTimber.albedoColor = new Color3(0.94, 0.89, 0.82);
-    this.oakTimber.environmentIntensity = 0.68;
+    this.oakTimber = this.makePbr(scene, 'mat_oak_timber', timberMaps, 1.0, 1.0, 1.1, 0.92);
+    this.oakTimber.albedoColor = new Color3(0.93, 0.92, 0.88);
+    this.oakTimber.environmentIntensity = 0.5;
 
     // Hand-riven weathered oak/cedar well pavilion roof shakes
-    this.roofShingles = this.makePbr(scene, 'mat_roof_shingles', shingleMaps, 2.0, 1.5, 1.38, 0.96);
-    this.roofShingles.albedoColor = new Color3(0.94, 0.9, 0.84);
-    this.roofShingles.environmentIntensity = 0.7;
+    this.roofShingles = this.makePbr(scene, 'mat_roof_shingles', shingleMaps, 2.0, 1.5, 1.15, 0.94);
+    this.roofShingles.albedoColor = new Color3(0.94, 0.92, 0.89);
+    this.roofShingles.environmentIntensity = 0.52;
 
     // Hammered forged wrought iron
     this.forgedIron = this.makePbr(scene, 'mat_forged_iron', ironMaps, 1.2, 1.2, 1.0, 0.85);
@@ -179,13 +179,14 @@ export class MaterialLibrary {
     this.mossDecal.environmentIntensity = 0.8;
     this.materials.push(this.mossDecal);
 
-    // Natural European meadow grass blades with opaque fiber veins & subtle midrib normal map
-    // (strictly energy-conserving albedoColor <= 1.0, zero alpha overdraw!)
-    this.grassBlade = this.makePbr(scene, 'mat_grass_blade', grassMaps, 1.0, 1.0, 0.78, 0.75);
-    this.grassBlade.albedoColor = new Color3(0.92, 0.94, 0.86);
+    // Natural healthy green meadow grass blades with soft fiber veins & gentle midrib normal map
+    // (opaque geometry + dual GLSL/WGSL GPU wind shader, zero alpha overdraw!)
+    this.grassBlade = this.makePbr(scene, 'mat_grass_blade', grassMaps, 1.0, 1.0, 0.58, 0.62);
+    this.grassBlade.albedoColor = new Color3(1.0, 1.08, 0.94);
     this.grassBlade.backFaceCulling = false;
     this.grassBlade.twoSidedLighting = true;
     this.grassBlade.environmentIntensity = 0.88;
+    this.grassWind = new GrassWindPlugin(this.grassBlade);
 
     // Alpha-cutout normal-mapped climbing ivy & corner shrub cards
     this.leafCard = new PBRMaterial('mat_leaf_card', scene);
@@ -315,6 +316,42 @@ export class MaterialLibrary {
     return mat;
   }
 
+  public setGroundQuality(anisotropy: number, texSize: 512 | 1024): void {
+    // Lazily generate and cache crisp 1024×1024 meadow ground maps for High/Ultra tiers
+    if (texSize !== this.currentMeadowSize) {
+      let target = this.meadowMaps512;
+      if (texSize === 1024) {
+        if (!this.meadowMaps1024) {
+          this.meadowMaps1024 = generateMeadowGroundMaps(this.scene, 1024);
+          this.mapSets.push(this.meadowMaps1024);
+        }
+        target = this.meadowMaps1024;
+      }
+      this.currentMeadowSize = texSize;
+      this.meadowGround.albedoTexture = target.albedo;
+      this.meadowGround.bumpTexture = target.normal;
+      this.meadowGround.metallicTexture = target.orm;
+      for (const t of [target.albedo, target.normal, target.orm]) {
+        t.uScale = 6.0;
+        t.vScale = 6.0;
+      }
+      if (this.meadowGround.bumpTexture instanceof Texture) {
+        this.meadowGround.bumpTexture.level = 0.78;
+      }
+    }
+
+    const active = this.currentMeadowSize === 1024 && this.meadowMaps1024 ? this.meadowMaps1024 : this.meadowMaps512;
+    active.albedo.anisotropicFilteringLevel = anisotropy;
+    active.normal.anisotropicFilteringLevel = anisotropy;
+    active.orm.anisotropicFilteringLevel = anisotropy;
+    // Also scale architectural stone texture anisotropy for Ultra clarity
+    for (const ms of this.mapSets) {
+      ms.albedo.anisotropicFilteringLevel = Math.max(2, anisotropy);
+      ms.normal.anisotropicFilteringLevel = Math.max(2, anisotropy);
+      ms.orm.anisotropicFilteringLevel = Math.max(2, anisotropy);
+    }
+  }
+
   public dispose(): void {
     for (const m of this.materials) m.dispose();
     for (const set of this.mapSets) {
@@ -325,3 +362,5 @@ export class MaterialLibrary {
     for (const tex of this.extraTextures) tex.dispose();
   }
 }
+
+type PbrMapSetLike = MaterialMapSet;

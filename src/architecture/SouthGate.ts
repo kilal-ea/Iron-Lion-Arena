@@ -46,14 +46,16 @@ function createDoorLeafMesh(
   const uvs: number[] = [];
   const indices: number[] = [];
 
+  const uOff = side === 1 ? 0.43 : 0.0;
+  const vOff = side === 1 ? 0.27 : 0.0;
   for (let i = 0; i <= segs; i++) {
     const t = i / segs;
     const x = xMin + (xMax - xMin) * t;
     const topY = pointedArchY(x, halfW, springY, apexY) - 0.02;
-    const u = (x - xMin) / (xMax - xMin);
-    const vTop = topY / apexY;
+    const u = (x - xMin) / (xMax - xMin) + uOff;
+    const vTop = topY / apexY + vOff;
     positions.push(x, 0.08, frontZ, x, topY, frontZ, x, 0.08, backZ, x, topY, backZ);
-    uvs.push(u, 0, u, vTop, u, 0, u, vTop);
+    uvs.push(u, vOff, u, vTop, u, vOff, u, vTop);
   }
 
   for (let i = 0; i < segs; i++) {

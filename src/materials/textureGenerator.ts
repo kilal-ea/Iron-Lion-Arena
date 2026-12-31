@@ -393,8 +393,9 @@ export function generateCobblePathMaps(scene: Scene, size = 512): PbrMapSet {
 }
 
 /**
- * Natural meadow courtyard ground texture: warm golden-olive turf blended with organic loam,
- * fine mineral grit, mossy pockets, and dry fallen straw thatch beneath the 3D grass blades.
+ * Natural healthy green medieval meadow courtyard ground texture:
+ * Continuous blend of light green, medium meadow green, and subtle olive turf with fine
+ * blade micro-relief and gentle organic variation — no dark muddy patches or yellow straw wash.
  */
 export function generateMeadowGroundMaps(scene: Scene, size = 512): PbrMapSet {
   const buf = createBuffers(size);
@@ -404,54 +405,60 @@ export function generateMeadowGroundMaps(scene: Scene, size = 512): PbrMapSet {
       const u = x / size;
       const idx = y * size + x;
       const macro = tileableFbm(u, v, 3, 3, 701);
-      const mid = tileableFbm(u, v, 10, 3, 811);
-      const micro = tileableFbm(u, v, 28, 2, 919);
-      const grit = tileableFbm(u, v, 56, 2, 1187);
-      const thatch = Math.abs(tileableFbm(u * 1.6, v * 0.5, 22, 2, 1301) - 0.5);
-      const strawMask = smoothRange(0.08, 0.015, thatch) * smoothRange(0.36, 0.72, mid);
+      const mid = tileableFbm(u, v, 9, 3, 811);
+      const micro = tileableFbm(u, v, 24, 2, 919);
+      const grit = tileableFbm(u, v, 52, 2, 1187);
+      const fineBlade = Math.abs(tileableFbm(u * 2.2, v * 0.75, 20, 2, 1301) - 0.5);
+      const crossBlade = Math.abs(tileableFbm(u * 0.8, v * 2.1, 20, 2, 1399) - 0.5);
+      const bladeTex =
+        (smoothRange(0.11, 0.015, fineBlade) * 0.6 + smoothRange(0.11, 0.015, crossBlade) * 0.55) *
+        smoothRange(0.22, 0.72, mid);
 
-      const grassPatch = smoothRange(0.28, 0.74, macro * 0.58 + mid * 0.42);
-      const dryPatch = smoothRange(0.54, 0.82, tileableFbm(u, v, 5, 2, 1021));
-      const mossPatch = smoothRange(0.62, 0.86, tileableFbm(u, v, 7, 2, 1451)) * (1 - dryPatch * 0.8);
-      const pebble = smoothRange(0.79, 0.94, grit) * (1 - grassPatch * 0.65);
+      // Subtle variation between lush medium green, fresh light green, and soft olive green
+      const lightPatch = smoothRange(0.45, 0.84, macro * 0.6 + mid * 0.4);
+      const olivePatch = smoothRange(0.56, 0.88, tileableFbm(u, v, 5, 2, 1021));
+      const shadeMoss = smoothRange(0.58, 0.88, tileableFbm(u, v, 6, 2, 1451)) * (1 - lightPatch * 0.6);
 
-      // Rich muted earth/loam exposed pockets with fine gravel speckles
-      let sr = 92 + mid * 24 + (micro - 0.5) * 22 + (grit - 0.5) * 18;
-      let sg = 79 + mid * 19 + (micro - 0.5) * 18 + (grit - 0.5) * 14;
-      let sb = 58 + mid * 13 + (micro - 0.5) * 14 + (grit - 0.5) * 11;
-      sr = lerp(sr, 128 + (grit - 0.5) * 16, pebble * 0.65);
-      sg = lerp(sg, 119 + (grit - 0.5) * 14, pebble * 0.65);
-      sb = lerp(sb, 102 + (grit - 0.5) * 12, pebble * 0.65);
+      // Healthy medium meadow green base (sRGB, bright enough to never crush under shadows)
+      let r = 92 + mid * 24 + (micro - 0.5) * 18;
+      let g = 136 + mid * 28 + (micro - 0.5) * 20;
+      let b = 64 + mid * 14 + (micro - 0.5) * 12;
 
-      // Muted natural European olive-meadow turf (avoids oversaturated lawn green)
-      let gr = 74 + mid * 26 + (micro - 0.5) * 18;
-      let gg = 92 + mid * 28 + (micro - 0.5) * 20;
-      let gb = 48 + mid * 15 + (micro - 0.5) * 12;
+      // Fresh sunlit light-green meadow patches
+      r = lerp(r, 114 + (grit - 0.5) * 14, lightPatch * 0.48);
+      g = lerp(g, 158 + (grit - 0.5) * 16, lightPatch * 0.48);
+      b = lerp(b, 74 + (grit - 0.5) * 10, lightPatch * 0.48);
 
-      // Subtle cool damp moss patches
-      gr = lerp(gr, 58 + micro * 16, mossPatch * 0.55);
-      gg = lerp(gg, 76 + micro * 20, mossPatch * 0.55);
-      gb = lerp(gb, 39 + micro * 10, mossPatch * 0.55);
+      // Subtle natural olive-green undertones (kept green, never brown or yellow!)
+      r = lerp(r, 98 + (micro - 0.5) * 14, olivePatch * 0.36);
+      g = lerp(g, 126 + (micro - 0.5) * 16, olivePatch * 0.36);
+      b = lerp(b, 60 + (micro - 0.5) * 10, olivePatch * 0.36);
 
-      // Warm golden-straw thatch & fallen dry blades
-      const dryMix = dryPatch * 0.44 + strawMask * 0.4;
-      gr = lerp(gr, 126 + (grit - 0.5) * 16, clamp(dryMix, 0, 0.72));
-      gg = lerp(gg, 114 + (grit - 0.5) * 14, clamp(dryMix, 0, 0.72));
-      gb = lerp(gb, 70 + (grit - 0.5) * 10, clamp(dryMix, 0, 0.72));
+      // Slightly deeper cool-green turf pockets (still clearly green, never black)
+      r = lerp(r, 74 + micro * 14, shadeMoss * 0.42);
+      g = lerp(g, 114 + micro * 16, shadeMoss * 0.42);
+      b = lerp(b, 54 + micro * 10, shadeMoss * 0.42);
 
-      const r = lerp(sr, gr, grassPatch);
-      const g = lerp(sg, gg, grassPatch);
-      const b = lerp(sb, gb, grassPatch);
+      // Fine soft grassy highlight threads tying 3D grass blades seamlessly into the ground
+      r = lerp(r, r + 16, bladeTex * 0.34);
+      g = lerp(g, g + 22, bladeTex * 0.34);
+      b = lerp(b, b + 8, bladeTex * 0.34);
+
+      // Very tiny faint humus depth beneath turf crevices (no exposed bare dirt patches)
+      const rootHint = smoothRange(0.72, 0.94, 1 - micro) * (1 - lightPatch * 0.5) * 0.14;
+      r = lerp(r, 78, rootHint);
+      g = lerp(g, 92, rootHint);
+      b = lerp(b, 52, rootHint);
 
       buf.height[idx] =
-        0.3 + macro * 0.16 + mid * 0.18 + micro * 0.18 + (grit - 0.5) * 0.1 + pebble * 0.14 + strawMask * 0.06;
+        0.34 + macro * 0.12 + mid * 0.16 + micro * 0.18 + (grit - 0.5) * 0.1 + bladeTex * 0.12;
       setRgb(buf, idx, r, g, b);
-      buf.ao[idx] = clamp(0.68 + micro * 0.24 + (grit - 0.5) * 0.1 - mossPatch * 0.08, 0.48, 1.0);
-      buf.roughness[idx] = clamp(0.87 + (1 - micro) * 0.1 - pebble * 0.12, 0.7, 0.98);
+      buf.ao[idx] = clamp(0.8 + micro * 0.18 + (grit - 0.5) * 0.08 - shadeMoss * 0.05, 0.68, 1.0);
+      buf.roughness[idx] = clamp(0.86 + (1 - micro) * 0.09, 0.78, 0.96);
       buf.metallic[idx] = 0;
     }
   }
-  return finalizeMaps(scene, buf, 3.1);
+  return finalizeMaps(scene, buf, 2.2);
 }
 
 /**
@@ -474,7 +481,7 @@ export function generateOakWoodMaps(
   const rawW: number[] = [];
   let sumW = 0;
   for (let p = 0; p < plankCount; p++) {
-    const rw = 0.86 + blockHash(p, isTimber ? 41 : 17, 73) * 0.28;
+    const rw = 0.84 + blockHash(p, isTimber ? 41 : 17, 73) * 0.34;
     rawW.push(rw);
     sumW += rw;
   }
@@ -486,14 +493,48 @@ export function generateOakWoodMaps(
   }
   plankBounds[plankBounds.length - 1] = 1.0;
 
+  // Precompute per-plank seeds and organic knot descriptors (zero per-pixel branching overhead)
+  interface KnotSpec {
+    ku: number;
+    kv: number;
+    sx: number;
+    sy: number;
+    strength: number;
+    deflectDir: number;
+    hasCheck: boolean;
+  }
+  const plankMeta = Array.from({ length: plankCount }, (_, pIdx) => {
+    const pSeed = blockHash(pIdx, isTimber ? 5 : 11, 29);
+    const pTint = blockHash(pIdx, isTimber ? 19 : 31, 61);
+    const pAge = blockHash(pIdx, isTimber ? 53 : 71, 107);
+    const pCool = blockHash(pIdx, isTimber ? 83 : 67, 151);
+    const pStep = (blockHash(pIdx, 97, 131) - 0.5) * 0.06;
+    const pRingFreq = (isTimber ? 5.5 : 6.0) + blockHash(pIdx, 37, 89) * 5.2;
+    const pRingCenter = 0.25 + blockHash(pIdx, 79, 211) * 0.5;
+    const knots: KnotSpec[] = [];
+    const kCount = pAge > 0.72 ? 2 : pAge > 0.24 ? 1 : 0;
+    for (let k = 0; k < kCount; k++) {
+      knots.push({
+        ku: 0.24 + blockHash(pIdx, 43 + k * 13, 199) * 0.52,
+        kv: k === 0 ? 0.16 + pSeed * 0.42 : 0.62 + blockHash(pIdx, 59, 233) * 0.24,
+        sx: 3.4 + blockHash(pIdx, 17 + k, 251) * 2.1,
+        sy: 5.8 + blockHash(pIdx, 29 + k, 263) * 3.8,
+        strength: 0.75 + blockHash(pIdx, 61 + k, 277) * 0.25,
+        deflectDir: blockHash(pIdx, 71 + k, 281) > 0.5 ? 1 : -1,
+        hasCheck: blockHash(pIdx, 89 + k, 293) > 0.42,
+      });
+    }
+    return { pSeed, pTint, pAge, pCool, pStep, pRingFreq, pRingCenter, knots };
+  });
+
   for (let y = 0; y < size; y++) {
     const v = y / size;
     for (let x = 0; x < size; x++) {
       const u = x / size;
       const idx = y * size + x;
 
-      // Subtle organic wobble along board edge (weathered hand-planed seams)
-      const edgeWobble = (tileableFbm(u * 2, v * 0.5, 6, 2, isTimber ? 911 : 409) - 0.5) * 0.004;
+      // Subtle organic wobble along board edge (hand-planed weathered plank seams)
+      const edgeWobble = (tileableFbm(u * 2, v * 0.5, 5, 2, isTimber ? 911 : 409) - 0.5) * 0.0036;
       const wu = ((u + edgeWobble) % 1 + 1) % 1;
       let pIdx = 0;
       while (pIdx < plankBounds.length - 2 && wu >= plankBounds[pIdx + 1]) pIdx++;
@@ -501,138 +542,184 @@ export function generateOakWoodMaps(
       const p1 = plankBounds[pIdx + 1];
       const pSpan = p1 - p0;
       const pLocal = (wu - p0) / pSpan;
+      const pm = plankMeta[pIdx];
 
-      const pSeed = blockHash(pIdx, isTimber ? 5 : 11, 29);
-      const pTint = blockHash(pIdx, isTimber ? 19 : 31, 61);
-      const pAge = blockHash(pIdx, isTimber ? 53 : 71, 107);
-      const pStep = (blockHash(pIdx, 97, 131) - 0.5) * 0.07;
-
-      // Consistent physical chamfered V-groove width independent of plank width
+      // Chamfered V-groove board seams (shallower/subtler on timber sheets, deeper on door planks)
       const edgeDist = Math.min(pLocal, 1 - pLocal) * pSpan;
-      const seamHalf = isTimber ? 0.0028 : 0.0024;
-      const seamMask = smoothRange(seamHalf * 0.35, seamHalf + 0.0085, edgeDist);
-      const chamferDark = smoothRange(seamHalf, seamHalf + 0.022, edgeDist);
+      const seamHalf = isTimber ? 0.0016 : 0.0028;
+      const seamMask = smoothRange(seamHalf * 0.35, seamHalf + (isTimber ? 0.006 : 0.0095), edgeDist);
+      const chamferDark = smoothRange(seamHalf, seamHalf + (isTimber ? 0.014 : 0.026), edgeDist);
 
-      // Wrap V with per-plank random vertical offset so adjacent planks never share rings/knots
-      const pv = (v + pSeed) % 1;
-      const macro = tileableFbm(u + pSeed * 0.7, pv, 4, 3, isTimber ? 227 : 173);
-      const ringWarp = (tileableFbm(pLocal * 1.4 + pSeed, pv * 0.42, 4, 3, isTimber ? 383 : 277) - 0.5) * 0.42;
+      // Wrap V with per-plank offset so adjacent boards never share rings, knots, or cracks
+      const pv = (v + pm.pSeed) % 1;
+      const macro = tileableFbm(u + pm.pSeed * 0.7, pv, 4, 2, isTimber ? 227 : 173);
+      // Strongly anisotropic longitudinal grain warp along V
+      const grainWarp =
+        (tileableFbm(pLocal * 1.1 + pm.pSeed, pv * 0.25, 4, 3, isTimber ? 383 : 277) - 0.5) * 0.38;
 
-      // Natural elliptical knot distorting surrounding grain flow (only on some planks)
-      let knot = 0;
+      // Evaluate organic knots: ring deflection around knot, dark compressed heart, pale halo & hairline split
+      let knotCore = 0;
+      let knotRing = 0;
+      let knotHalo = 0;
       let knotDeflect = 0;
-      if (pAge > 0.28) {
-        const kv = 0.2 + pSeed * 0.6;
-        const ku = 0.28 + blockHash(pIdx, 43, 199) * 0.44;
-        const dy = ((pv - kv + 1.5) % 1) - 0.5;
-        const dx = pLocal - ku;
-        const kDist = Math.hypot(dx * 3.8, dy * 6.4);
-        knot = Math.exp(-(kDist * kDist) * 14.0);
-        knotDeflect = Math.exp(-(kDist * kDist) * 4.5) * (dx >= 0 ? 1 : -1) * 0.16;
+      let knotCrack = 0;
+      for (let ki = 0; ki < pm.knots.length; ki++) {
+        const k = pm.knots[ki];
+        let dy = pv - k.kv;
+        if (dy > 0.5) dy -= 1;
+        if (dy < -0.5) dy += 1;
+        const dx = pLocal - k.ku;
+        const kDist = Math.hypot(dx * k.sx, dy * k.sy);
+        if (kDist < 1.35) {
+          const core = Math.exp(-(kDist * kDist) * 18.0) * k.strength;
+          const halo = Math.exp(-(kDist * kDist) * 5.8) * (1 - core);
+          const collar = Math.exp(-Math.pow((kDist - 0.36) * 5.2, 2)) * 0.65;
+          knotCore = Math.max(knotCore, core);
+          knotHalo = Math.max(knotHalo, halo);
+          knotRing = Math.max(knotRing, collar);
+          knotDeflect += Math.exp(-(kDist * kDist) * 3.4) * (dx >= 0 ? 1 : -1) * 0.19 * k.deflectDir;
+          if (k.hasCheck && Math.abs(dx) < 0.014 && Math.abs(dy) < 0.11) {
+            knotCrack = Math.max(knotCrack, (1 - Math.abs(dx) / 0.014) * (1 - Math.abs(dy) / 0.11) * 0.85);
+          }
+        }
       }
 
-      // Growth rings (cathedral / straight grain blend) + anisotropic fine wood fiber streaks
-      const ringFreq = 6.5 + Math.floor(pTint * 5);
-      const rCoord = (pLocal - 0.5 + knotDeflect) * ringFreq + ringWarp * 6.0;
-      const ringRaw = Math.sin(rCoord * Math.PI * 2) * 0.5 + 0.5;
-      const lateWood = Math.pow(ringRaw, 0.75); // crisper dark late-wood growth bands
-      const fineFiber = tileableFbm(u * 10.0 + pSeed * 3.1, v * 0.85, 16, 3, isTimber ? 521 : 311);
-      const microPore = tileableFbm(u * 18.0 + pTint * 2.7, v * 1.6, 20, 2, 643);
+      // Asymmetric oak growth rings: sharper darker latewood lines + broader porous earlywood
+      const rCoord = (pLocal - pm.pRingCenter + knotDeflect) * pm.pRingFreq + grainWarp * 5.6;
+      const ringWave = Math.sin(rCoord * Math.PI * 2 + Math.sin(rCoord * Math.PI) * 0.45);
+      const lateWood = Math.pow(clamp(ringWave * 0.5 + 0.5, 0, 1), 1.85);
+      const fineRing = Math.pow(Math.sin(rCoord * Math.PI * 6 + grainWarp * 4.0) * 0.5 + 0.5, 2.2) * 0.32;
 
-      // Sharp longitudinal drying checks / splits typical of centuries-old castle oak
-      const checkNoise = tileableFbm(u * 4.2 + pSeed * 5.0, v * 0.45, 9, 2, isTimber ? 761 : 601);
+      // Strongly stretched longitudinal wood fibers & fine vessel pores (never blotchy!)
+      const fiberLong = tileableFbm(u * 14.0 + pm.pSeed * 3.7, v * 0.38, 12, 3, isTimber ? 521 : 311);
+      const fiberFine = tileableFbm(u * 26.0 + pm.pTint * 2.9, v * 0.72, 16, 2, isTimber ? 647 : 643);
+      // Subtle oak medullary ray flecks (tiny pale diagonal dashes characteristic of aged oak)
+      const rayNoise = tileableFbm(u * 5.0 + pm.pCool * 2.0, v * 12.0 + pm.pSeed, 10, 2, 739);
+      const medRay = smoothRange(0.76, 0.9, rayNoise) * (0.2 + fiberLong * 0.35);
+
+      // Fine longitudinal drying checks / splits typical of outdoor weathered oak
+      const checkNoise = tileableFbm(u * 5.4 + pm.pSeed * 5.0, v * 0.28, 8, 2, isTimber ? 761 : 601);
       const checkBand = Math.abs(checkNoise - 0.5);
-      const hasCheck = pAge > 0.35 ? smoothRange(isTimber ? 0.015 : 0.011, 0.0015, checkBand) * seamMask : 0;
+      const checkPresence = pm.pAge > 0.32 ? smoothRange(isTimber ? 0.014 : 0.011, 0.0014, checkBand) : 0;
+      const checkLengthMask = smoothRange(0.35, 0.72, tileableFbm(u * 2.2 + pm.pTint, v * 0.65, 5, 2, 811));
+      const hasCheck = clamp(checkPresence * checkLengthMask + knotCrack, 0, 1) * seamMask;
 
-      // Subtle hand-hewn adze marks across outdoor heavy structural timbers
+      // Subtle hand-hewn adze ripples across heavy exterior structural timbers
       const hew = isTimber
-        ? Math.sin((v * 22 + tileableFbm(u * 3, v * 2, 5, 2, 853) * 1.8) * Math.PI * 2) * 0.025
+        ? Math.sin((v * 18 + tileableFbm(u * 2.5, v * 1.8, 4, 2, 853) * 1.6) * Math.PI * 2) * 0.022
         : 0;
 
-      // Gentle vertical weathering / grime gradient near seams and aged ends
-      const weatherPatch = tileableFbm(u * 1.2 + pAge, v * 0.6, 6, 3, isTimber ? 977 : 727);
-      const silvering = smoothRange(isTimber ? 0.42 : 0.62, 0.88, weatherPatch) * (isTimber ? 0.52 : 0.24);
-      const dampPatch = smoothRange(0.58, 0.86, tileableFbm(u, v * 0.5, 5, 2, 1063)) * (isTimber ? 0.22 : 0.28);
+      // Natural outdoor UV silvering patina, rainwater streaking, and crevice grime
+      const streak = tileableFbm(u * 1.8 + pm.pCool, v * 0.3, 6, 2, isTimber ? 977 : 727);
+      const weatherPatch = tileableFbm(u * 1.4 + pm.pAge, v * 0.55, 5, 3, isTimber ? 947 : 709);
+      const silvering =
+        smoothRange(isTimber ? 0.36 : 0.56, 0.86, weatherPatch * 0.7 + streak * 0.3) *
+        (isTimber ? 0.66 : 0.34);
+      const dampPatch = smoothRange(0.56, 0.86, tileableFbm(u * 1.2, v * 0.42, 5, 2, 1063)) * (isTimber ? 0.2 : 0.26);
+      // Faint green-olive algae/lichen trace tucked right next to deep door seams
+      const seamMoss =
+        !isTimber
+          ? (1 - smoothRange(0.0, 0.036, edgeDist)) *
+            smoothRange(0.58, 0.85, tileableFbm(u * 3, v * 1.5, 6, 2, 1181)) *
+            0.32
+          : 0;
 
-      // Height field for tactile wood grain normal map
-      const grainH = lateWood * 0.14 + fineFiber * 0.22 + microPore * 0.1 + hew;
+      // Tactile height field (crisp fibers, subtle ring relief, deep checks & seams)
+      const grainH =
+        (1 - lateWood) * 0.1 +
+        (1 - fineRing) * 0.04 +
+        (fiberLong - 0.5) * 0.24 +
+        (fiberFine - 0.5) * 0.14 +
+        hew;
       buf.height[idx] = lerp(
-        0.08 + microPore * 0.04,
-        0.54 + pStep + grainH - hasCheck * 0.34 - knot * 0.12,
+        0.08 + fiberFine * 0.04,
+        0.54 + pm.pStep + grainH - hasCheck * 0.36 - knotCore * 0.15 + knotRing * 0.06,
         seamMask,
       );
 
-      // Color palette: distinct rich aged door oak vs sun-bleached exterior structural timber
+      // Authentic desaturated medieval aged oak palette (NO orange, NO oversaturated brown!)
+      const fiberShade = lerp(0.76, 1.12, (1 - lateWood) * 0.38 + fiberLong * 0.42 + macro * 0.2);
       const baseLum = isTimber
-        ? lerp(86, 126, pTint) * lerp(0.8, 1.12, lateWood * 0.42 + fineFiber * 0.42 + macro * 0.16)
-        : lerp(72, 114, pTint) * lerp(0.76, 1.12, lateWood * 0.45 + fineFiber * 0.4 + macro * 0.15);
+        ? lerp(86, 122, pm.pTint) * fiberShade
+        : lerp(68, 104, pm.pTint) * fiberShade;
 
-      let r = baseLum * (isTimber ? 1.09 : 1.14) * lerp(0.94, 1.06, pAge);
-      let g = baseLum * (isTimber ? 0.94 : 0.88);
-      let b = baseLum * (isTimber ? 0.77 : 0.66) * lerp(1.06, 0.92, pTint);
+      // Balanced taupe-umber / weathered ash-oak chroma (low saturation)
+      const coolShift = pm.pCool * 0.08;
+      let r = baseLum * ((isTimber ? 1.05 : 1.07) - coolShift * 0.4) * lerp(0.95, 1.04, pm.pAge);
+      let g = baseLum * ((isTimber ? 0.96 : 0.93) + coolShift * 0.1);
+      let b = baseLum * ((isTimber ? 0.84 : 0.78) + coolShift * 0.45);
 
-      // Micro pore contrast
-      const poreDelta = (microPore - 0.5) * 18 + (fineFiber - 0.5) * 16;
-      r += poreDelta;
-      g += poreDelta * 0.9;
-      b += poreDelta * 0.78;
+      // Crisp micro vessel pore texture & subtle pale oak medullary rays
+      const poreDelta = (fiberFine - 0.5) * 18 + (fiberLong - 0.5) * 14 - fineRing * 16;
+      r += poreDelta + medRay * 14;
+      g += poreDelta * 0.95 + medRay * 13;
+      b += poreDelta * 0.9 + medRay * 11;
 
-      // Pale weathered silver-grey oak patina (authentic outdoor UV aging)
-      r = lerp(r, isTimber ? 132 : 114, silvering * 0.52);
-      g = lerp(g, isTimber ? 126 : 108, silvering * 0.52);
-      b = lerp(b, isTimber ? 114 : 96, silvering * 0.52);
+      // Sun-bleached driftwood silver-grey UV patina
+      const silverLum = isTimber ? 126 : 108;
+      r = lerp(r, silverLum, silvering * 0.58);
+      g = lerp(g, silverLum - 3, silvering * 0.58);
+      b = lerp(b, silverLum - 9, silvering * 0.58);
 
-      // Subtle dark damp oxidized wood patches
-      r *= 1 - dampPatch * 0.3;
-      g *= 1 - dampPatch * 0.28;
-      b *= 1 - dampPatch * 0.25;
+      // Dark damp tannin/oxidized weathering patches
+      r *= 1 - dampPatch * 0.28;
+      g *= 1 - dampPatch * 0.27;
+      b *= 1 - dampPatch * 0.24;
 
-      // Knot darkening (rich amber-brown center + darker compressed ring rim)
-      r = lerp(r, 42, knot * 0.78);
-      g = lerp(g, 31, knot * 0.78);
-      b = lerp(b, 22, knot * 0.78);
+      // Organic knots: subtle lighter compressed halo + dark umber heartwood core
+      r = lerp(r, r * 1.08, knotHalo * 0.35);
+      g = lerp(g, g * 1.02, knotHalo * 0.35);
+      b = lerp(b, b * 0.92, knotHalo * 0.35);
+      r = lerp(r, 38, clamp(knotCore * 0.85 + knotRing * 0.32, 0, 0.9));
+      g = lerp(g, 32, clamp(knotCore * 0.85 + knotRing * 0.32, 0, 0.9));
+      b = lerp(b, 26, clamp(knotCore * 0.85 + knotRing * 0.32, 0, 0.9));
 
-      // Subtle chamfer edge wear darkening along board joints
-      const edgeShade = lerp(0.74, 1.0, chamferDark);
+      // Aged chamfered plank edges + faint olive moss near door crevices
+      const edgeShade = lerp(isTimber ? 0.84 : 0.72, 1.0, chamferDark);
       r *= edgeShade;
       g *= edgeShade;
       b *= edgeShade;
+      r = lerp(r, 62, seamMoss);
+      g = lerp(g, 74, seamMoss);
+      b = lerp(b, 48, seamMoss);
 
-      // Deep dark splits & recessed board seams
-      r = lerp(r, 26, hasCheck * 0.82);
-      g = lerp(g, 20, hasCheck * 0.82);
-      b = lerp(b, 15, hasCheck * 0.82);
+      // Deep dark splits & board seams
+      r = lerp(r, 26, hasCheck * 0.86);
+      g = lerp(g, 23, hasCheck * 0.86);
+      b = lerp(b, 19, hasCheck * 0.86);
 
-      r = lerp(28, r, seamMask);
-      g = lerp(23, g, seamMask);
+      r = lerp(24, r, seamMask);
+      g = lerp(21, g, seamMask);
       b = lerp(18, b, seamMask);
 
       setRgb(buf, idx, r, g, b);
       buf.ao[idx] = clamp(
-        lerp(0.24, 0.97, seamMask) *
-          lerp(0.78, 1.0, chamferDark) *
-          (1 - hasCheck * 0.62) *
-          (0.86 + fineFiber * 0.14),
-        0.2,
+        lerp(0.28, 0.98, seamMask) *
+          lerp(isTimber ? 0.88 : 0.76, 1.0, chamferDark) *
+          (1 - hasCheck * 0.65) *
+          (0.84 + fiberLong * 0.16),
+        0.22,
         1.0,
       );
+      // Matte physically believable aged outdoor oak roughness (NO glossy plastic sheen!)
       buf.roughness[idx] = clamp(
         lerp(
-          0.96,
-          (isTimber ? 0.76 : 0.64) +
-            (1 - lateWood) * 0.16 +
-            (1 - microPore) * 0.08 +
-            silvering * 0.08 -
-            dampPatch * 0.12,
+          0.97,
+          (isTimber ? 0.82 : 0.75) +
+            lateWood * 0.04 +
+            (1 - fiberLong) * 0.09 +
+            (1 - fiberFine) * 0.06 +
+            silvering * 0.06 -
+            dampPatch * 0.06,
           seamMask,
-        ) + hasCheck * 0.12,
-        0.54,
-        0.97,
+        ) + hasCheck * 0.1,
+        0.72,
+        0.98,
       );
       buf.metallic[idx] = 0;
     }
   }
-  return finalizeMaps(scene, buf, isTimber ? 4.0 : 3.6);
+  return finalizeMaps(scene, buf, isTimber ? 3.0 : 2.8);
 }
 
 /**
@@ -682,52 +769,53 @@ export function generateRoofShingleMaps(scene: Scene, size = 512): PbrMapSet {
       const sId = blockHash(col, row, 521);
       const sTint = blockHash(col, row, 641);
       const sTilt = (blockHash(col, row, 719) - 0.5) * 0.08;
-      const grain = tileableFbm(u * 8.0 + sId * 2.3, v * 0.75, 16, 3, 607);
-      const splitNoise = tileableFbm(u * 6.0 + col * 0.37, v * 0.55, 10, 2, 829);
+      // Strongly stretched longitudinal split-wood shake grain
+      const grain = tileableFbm(u * 13.0 + sId * 2.3, v * 0.48, 12, 3, 607);
+      const splitNoise = tileableFbm(u * 8.0 + col * 0.37, v * 0.35, 9, 2, 829);
       const edgePx = Math.min(cL, 1 - cL) * cSpan;
       const chip = (grain - 0.5) * 0.004;
       const gapX = smoothRange(0.002, 0.0085 + chip, edgePx);
-      const lip = smoothRange(0.0, 0.13 + (grain - 0.5) * 0.04, rL);
-      const splitLine = sId > 0.48 ? smoothRange(0.016, 0.002, Math.abs(splitNoise - 0.5)) * gapX : 0;
+      const lip = smoothRange(0.0, 0.14 + (grain - 0.5) * 0.04, rL);
+      const splitLine = sId > 0.44 ? smoothRange(0.015, 0.002, Math.abs(splitNoise - 0.5)) * gapX : 0;
       const mask = gapX * lip;
 
-      const shade = 0.56 + (1 - rL) * 0.28 + sTilt;
+      const shade = 0.54 + (1 - rL) * 0.3 + sTilt;
       buf.height[idx] = lerp(
-        0.12 + grain * 0.04,
+        0.1 + grain * 0.04,
         0.38 + (1 - rL) * 0.34 + sTilt + grain * 0.18 - splitLine * 0.24,
         mask,
       );
 
-      // Silvered-brown weathered cedar/oak shakes
-      const lum = lerp(96, 146, sId) * shade * lerp(0.84, 1.12, grain);
-      let r = lum * lerp(1.02, 1.1, sTint);
-      let g = lum * lerp(0.95, 0.99, sTint);
-      let b = lum * lerp(0.86, 0.78, sTint);
+      // Desaturated silvered-umber weathered oak/cedar shakes
+      const lum = lerp(88, 134, sId) * shade * lerp(0.84, 1.12, grain);
+      let r = lum * lerp(1.0, 1.05, sTint);
+      let g = lum * lerp(0.96, 0.99, sTint);
+      let b = lum * lerp(0.91, 0.84, sTint);
 
       // Subtle lichen & dusty olive moss nestled along bottom overlap lip
       const mossN = tileableFbm(u, v, 8, 3, 449);
-      const lipMoss = 1 - smoothRange(0.0, 0.42, rL);
-      const moss = smoothRange(0.54, 0.8, mossN + lipMoss * 0.22) * (0.28 + lipMoss * 0.55);
-      r = lerp(r, 74 + grain * 18, moss * 0.62);
-      g = lerp(g, 88 + grain * 20, moss * 0.62);
-      b = lerp(b, 54 + grain * 12, moss * 0.62);
+      const lipMoss = 1 - smoothRange(0.0, 0.44, rL);
+      const moss = smoothRange(0.52, 0.78, mossN + lipMoss * 0.24) * (0.28 + lipMoss * 0.58);
+      r = lerp(r, 70 + grain * 16, moss * 0.65);
+      g = lerp(g, 84 + grain * 18, moss * 0.65);
+      b = lerp(b, 50 + grain * 11, moss * 0.65);
 
-      const lichen = smoothRange(0.76, 0.9, tileableFbm(u, v, 11, 2, 953)) * gapX * 0.36;
-      r = lerp(r, 152, lichen);
-      g = lerp(g, 154, lichen);
-      b = lerp(b, 134, lichen);
+      const lichen = smoothRange(0.75, 0.9, tileableFbm(u, v, 11, 2, 953)) * gapX * 0.38;
+      r = lerp(r, 146, lichen);
+      g = lerp(g, 148, lichen);
+      b = lerp(b, 128, lichen);
 
-      r = lerp(r, 34, splitLine * 0.75);
-      g = lerp(g, 28, splitLine * 0.75);
-      b = lerp(b, 22, splitLine * 0.75);
+      r = lerp(r, 30, splitLine * 0.78);
+      g = lerp(g, 26, splitLine * 0.78);
+      b = lerp(b, 22, splitLine * 0.78);
 
-      setRgb(buf, idx, lerp(30, r, mask), lerp(26, g, mask), lerp(22, b, mask));
-      buf.ao[idx] = clamp(lerp(0.26, 0.96, mask) * (1 - splitLine * 0.5), 0.22, 1.0);
-      buf.roughness[idx] = clamp(0.79 + (1 - grain) * 0.16 + moss * 0.08, 0.66, 0.97);
+      setRgb(buf, idx, lerp(26, r, mask), lerp(23, g, mask), lerp(20, b, mask));
+      buf.ao[idx] = clamp(lerp(0.24, 0.96, mask) * (1 - splitLine * 0.52), 0.2, 1.0);
+      buf.roughness[idx] = clamp(0.82 + (1 - grain) * 0.14 + moss * 0.06, 0.78, 0.98);
       buf.metallic[idx] = 0;
     }
   }
-  return finalizeMaps(scene, buf, 3.9);
+  return finalizeMaps(scene, buf, 3.2);
 }
 
 /**
@@ -784,8 +872,8 @@ export function generateRopeMaps(scene: Scene, size = 256): PbrMapSet {
 }
 
 /**
- * Opaque lightweight grass-blade fiber texture (veins, subtle central midrib, root-to-tip shading).
- * Zero alpha test/blend overdraw so thousands of thin instances stay fast on Intel HD 520!
+ * Opaque lightweight grass-blade fiber texture (soft veins, subtle midrib, gentle root-to-tip lift).
+ * Kept neutral-bright so vertex/instance meadow greens render cleanly without darkening or yellowing.
  */
 export function generateGrassBladeMaps(scene: Scene, size = 128): PbrMapSet {
   const buf = createBuffers(size);
@@ -795,24 +883,34 @@ export function generateGrassBladeMaps(scene: Scene, size = 128): PbrMapSet {
       const u = x / (size - 1);
       const idx = y * size + x;
       const midDist = Math.abs(u - 0.5) * 2;
-      const midrib = smoothRange(0.18, 0.0, midDist);
-      const veins = Math.sin(u * 22 * Math.PI) * 0.5 + 0.5;
-      const fine = tileableFbm(u * 2.0, v * 0.8, 8, 2, 1601);
+      const midrib = smoothRange(0.24, 0.0, midDist);
+      const veins = Math.sin(u * 20 * Math.PI) * 0.5 + 0.5;
+      const fine = tileableFbm(u * 2.2, v * 0.65, 8, 2, 1601);
 
-      const baseToTip = lerp(0.68, 1.02, Math.pow(v, 0.65));
-      const tipWarm = smoothRange(0.72, 1.0, v) * 0.14;
-      const r = (206 + (veins - 0.5) * 18 + midrib * 18 + tipWarm * 38) * baseToTip * lerp(0.92, 1.06, fine);
-      const g = (212 + (veins - 0.5) * 16 + midrib * 18 + tipWarm * 18) * baseToTip * lerp(0.93, 1.06, fine);
-      const b = (190 + (veins - 0.5) * 12 + midrib * 8 - tipWarm * 24) * baseToTip * lerp(0.9, 1.05, fine);
+      // Gentle root-to-tip gradient so grass base stays lush medium-green (never dark/black!)
+      const baseToTip = lerp(0.82, 1.04, Math.pow(v, 0.65));
+      const tipLight = smoothRange(0.62, 1.0, v) * 0.1;
+      const r =
+        (214 + (veins - 0.5) * 14 + midrib * 14 + tipLight * 18) *
+        baseToTip *
+        lerp(0.95, 1.05, fine);
+      const g =
+        (232 + (veins - 0.5) * 14 + midrib * 16 + tipLight * 20) *
+        baseToTip *
+        lerp(0.95, 1.05, fine);
+      const b =
+        (206 + (veins - 0.5) * 10 + midrib * 8 - tipLight * 6) *
+        baseToTip *
+        lerp(0.94, 1.04, fine);
 
-      buf.height[idx] = 0.45 + veins * 0.22 + midrib * 0.28 + fine * 0.05;
+      buf.height[idx] = 0.46 + veins * 0.2 + midrib * 0.24 + fine * 0.04;
       setRgb(buf, idx, r, g, b);
-      buf.ao[idx] = clamp(lerp(0.64, 1.0, Math.pow(v, 0.55)) * lerp(0.9, 1.0, veins), 0.55, 1.0);
-      buf.roughness[idx] = clamp(lerp(0.76, 0.56, v) + (1 - veins) * 0.08, 0.5, 0.86);
+      buf.ao[idx] = clamp(lerp(0.76, 1.0, Math.pow(v, 0.55)) * lerp(0.93, 1.0, veins), 0.72, 1.0);
+      buf.roughness[idx] = clamp(lerp(0.84, 0.68, v) + (1 - veins) * 0.06, 0.64, 0.9);
       buf.metallic[idx] = 0;
     }
   }
-  return finalizeMaps(scene, buf, 1.8, Texture.CLAMP_ADDRESSMODE, Texture.CLAMP_ADDRESSMODE, 4);
+  return finalizeMaps(scene, buf, 1.4, Texture.CLAMP_ADDRESSMODE, Texture.CLAMP_ADDRESSMODE, 4);
 }
 
 /** Soft radial feathered moss stain decal (alpha-blended). */
