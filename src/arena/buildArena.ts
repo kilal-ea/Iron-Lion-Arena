@@ -76,6 +76,9 @@ export async function buildIronLionArena(
   const gate = buildSouthGate(scene, materials);
   const well = buildCentralWell(scene, materials);
 
+  let disposed = false;
+  let lightingRef: LightingSystem | null = null;
+
   callbacks.onProgress?.('Planting meadow grass and wildflowers');
   const vegetation = buildVegetationSystem(
     scene,
@@ -85,6 +88,11 @@ export async function buildIronLionArena(
     floor.isOnPath,
     floor.rocks.getRockClearance,
     floor.rocks.getRockEdgeBias,
+    () => {
+      if (!disposed && lightingRef) {
+        lightingRef.setExtraShadowCasters(vegetation.getShadowCasters());
+      }
+    },
   );
   const butterflies = buildButterflySystem(
     scene,
@@ -100,12 +108,15 @@ export async function buildIronLionArena(
     onPointerLockChange: callbacks.onPointerLockChange,
   });
   const lighting = new LightingSystem(scene, cameraController.camera, initialLighting, initialQuality);
+  lightingRef = lighting;
 
   lighting.registerShadowCasters([
     ...walls.shadowCasters,
     ...gate.shadowCasters,
     ...well.shadowCasters,
   ]);
+  // Kick off cached GLB grass clump loading (frame 1 renders immediately with matched procedural LODs)
+  void vegetation.loadGlbAssets(() => disposed);
 
   const staticInstances =
     floor.instanceCount +
@@ -116,7 +127,6 @@ export async function buildIronLionArena(
   let lastFrameTime = performance.now();
   let statsTimer = 0;
   let renderedFrames = 0;
-  let disposed = false;
   let renderErrorLogged = false;
   let resolveFirstFrames: (() => void) | null = null;
 
@@ -190,6 +200,7 @@ export async function buildIronLionArena(
       materials.setGroundQuality(next.groundAnisotropy, next.groundTexSize);
       lighting.setQuality(tier);
       vegetation.applyQuality(next);
+      lighting.setExtraShadowCasters(vegetation.getShadowCasters());
       butterflies.setCount(next.butterflyCount);
     },
     requestPointerLock: () => cameraController.requestPointerLock(),

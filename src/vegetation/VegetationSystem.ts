@@ -14,11 +14,27 @@ import { ARENA_DIM } from '../arena/dimensions';
 import { clamp, createRng, fbm2D, smoothRange } from '../materials/noise';
 import type { MaterialLibrary } from '../materials/MaterialLibrary';
 import type { QualityProfile } from '../engine/types';
+import { loadGrassGlbAssets, type LoadedGrassAssets } from './grassAssets';
+
+export interface VegetationAssetStats {
+  primaryGlbLoaded: boolean;
+  meadowGlbLoaded: boolean;
+  primaryClumpCount: number;
+  meadowClumpCount: number;
+  fallbackLod0ClumpCount: number;
+  otherInstanceCount: number;
+  totalInstanceCount: number;
+  primaryTrisPerClump: number;
+  meadowTrisPerClump: number;
+}
 
 export interface VegetationResult {
   root: TransformNode;
   instanceCount: number;
   flowerAnchors: Vector3[];
+  loadGlbAssets: (isCancelled?: () => boolean) => Promise<void>;
+  getShadowCasters: () => Mesh[];
+  getAssetStats: () => VegetationAssetStats;
   applyQuality: (profile: QualityProfile) => void;
   update: (dt: number, cameraPos?: Vector3) => void;
   dispose: () => void;
@@ -29,17 +45,26 @@ interface GrassChunk {
   maxX: number;
   minZ: number;
   maxZ: number;
-  lod0: Mesh;
+  /** Real GLB primary clump (grass-clump-v1-lod0.glb) — alpha-masked normal-mapped focal tufts */
+  lod0Primary: Mesh | null;
+  /** Real GLB secondary clump (medium-meadow-grass-clump-25-cm-game-ready.glb) — opaque 25cm meadow fill */
+  lod0Meadow: Mesh | null;
+  /** Procedural curved thin-blade LOD0 used immediately on frame 1 and as fallback if GLBs fail to load */
+  lod0Fallback: Mesh;
+  /** Mid-distance matched meadow blade clumps (10 curved 2-seg blades) */
   lod1: Mesh;
+  /** Far-distance ultra-light meadow blades (6 1-seg blades) */
   lod2: Mesh;
-  hasData: boolean;
+  hasPrimaryData: boolean;
+  hasMeadowData: boolean;
+  hasFallbackData: boolean;
   currentLod: -1 | 0 | 1 | 2;
 }
 
 /**
  * Generates shared VertexData for a thin, narrow, naturally curved grass clump prototype.
- * Blades are genuinely slim (1.1–2.0 cm wide at base) with tapered curving profiles so the
- * meadow looks like real soft foliage even at 1.70m first-person eye level — never giant spikes!
+ * Used for seamless mid/far LOD transitions (tuned to match the GLB grass meadow palette)
+ * and as an instant frame-1 / offline fallback before GLB assets finish loading.
  */
 function buildThinGrassClumpVertexData(
   bladeCount: number,
@@ -66,20 +91,19 @@ function buildThinGrassClumpVertexData(
     const bz = Math.sin(ang) * baseDist;
 
     const h = minH + Math.pow(rng(), 0.92) * (maxH - minH);
-    // Genuine real-world slender grass blade width (1.1–2.0 cm base on LOD0)
-    const halfW = (0.0055 + rng() * 0.0045) * widthMult;
-    const arch = (0.055 + rng() * 0.145) * (h / 0.28);
+    const halfW = (0.0058 + rng() * 0.0048) * widthMult;
+    const arch = (0.055 + rng() * 0.14) * (h / 0.27);
     const twist = (rng() - 0.5) * 0.95;
     const dirX = Math.cos(ang + twist * 0.4);
     const dirZ = Math.sin(ang + twist * 0.4);
 
-    // Subtle organic meadow color variation per blade: medium green, light spring green, gentle olive
+    // Calibrated to harmonize seamlessly with the loaded GLB grass avg RGB [113, 131, 64]
     const tone = rng();
-    const isOlive = tone < 0.16;
-    const isLight = !isOlive && tone < 0.5;
-    const baseR = isOlive ? 0.27 + tone * 0.05 : isLight ? 0.32 + tone * 0.06 : 0.22 + tone * 0.05;
-    const baseG = isOlive ? 0.4 + tone * 0.06 : isLight ? 0.55 + tone * 0.06 : 0.44 + tone * 0.06;
-    const baseB = isOlive ? 0.14 + tone * 0.03 : isLight ? 0.19 + tone * 0.03 : 0.15 + tone * 0.03;
+    const isOlive = tone < 0.24;
+    const isLight = !isOlive && tone < 0.58;
+    const baseR = isOlive ? 0.34 + tone * 0.06 : isLight ? 0.39 + tone * 0.06 : 0.28 + tone * 0.05;
+    const baseG = isOlive ? 0.43 + tone * 0.06 : isLight ? 0.53 + tone * 0.06 : 0.44 + tone * 0.06;
+    const baseB = isOlive ? 0.17 + tone * 0.03 : isLight ? 0.21 + tone * 0.03 : 0.16 + tone * 0.03;
 
     for (let s = 0; s <= segs; s++) {
       const t = s / segs;
@@ -94,12 +118,11 @@ function buildThinGrassClumpVertexData(
       const tanX = -Math.sin(localAng);
       const tanZ = Math.cos(localAng);
 
-      // Soft root-to-tip lighting keeping roots lush medium-green (never harsh black)
-      const shade = 0.68 + Math.pow(t, 0.78) * 0.36;
-      const tipBoost = t * (isLight ? 0.075 : 0.045);
-      const cr = clamp((baseR + tipBoost * 0.72) * shade, 0.15, 0.7);
-      const cg = clamp((baseG + tipBoost) * shade, 0.27, 0.85);
-      const cb = clamp((baseB + tipBoost * 0.3) * shade, 0.09, 0.4);
+      const shade = 0.72 + Math.pow(t, 0.78) * 0.32;
+      const tipBoost = t * (isLight ? 0.07 : 0.045);
+      const cr = clamp((baseR + tipBoost * 0.74) * shade, 0.18, 0.72);
+      const cg = clamp((baseG + tipBoost) * shade, 0.28, 0.84);
+      const cb = clamp((baseB + tipBoost * 0.32) * shade, 0.1, 0.42);
 
       const nx = dirX * (0.12 + t * 0.2);
       const nz = dirZ * (0.12 + t * 0.2);
@@ -128,9 +151,7 @@ function buildThinGrassClumpVertexData(
   return vd;
 }
 
-/**
- * Small cupped natural wildflower head with slender stem and tiny basal leaves.
- */
+/** Creates a subtle low-poly meadow wildflower or clover rosette prototype with baked vertex colors. */
 function createWildflowerMesh(
   scene: Scene,
   name: string,
@@ -139,7 +160,7 @@ function createWildflowerMesh(
   petalRadius: number,
   petalCount: number,
   stemHeight: number,
-  cupHeight = 0.009,
+  cupHeight: number,
   withBasalLeaves = true,
 ): { mesh: Mesh; mats: PBRMaterial[] } {
   const positions: number[] = [];
@@ -147,26 +168,27 @@ function createWildflowerMesh(
   const uvs: number[] = [];
   const colors: number[] = [];
   const indices: number[] = [];
+  let vi = 0;
 
   const addTri = (
-    a: [number, number, number],
-    b: [number, number, number],
-    c: [number, number, number],
+    p0: [number, number, number],
+    p1: [number, number, number],
+    p2: [number, number, number],
     col: Color3,
     n: [number, number, number],
   ) => {
-    const base = positions.length / 3;
-    positions.push(...a, ...b, ...c);
+    positions.push(...p0, ...p1, ...p2);
     normals.push(...n, ...n, ...n);
     uvs.push(0, 0, 1, 0, 0.5, 1);
     colors.push(col.r, col.g, col.b, 1, col.r, col.g, col.b, 1, col.r, col.g, col.b, 1);
-    indices.push(base, base + 1, base + 2);
+    indices.push(vi, vi + 1, vi + 2);
+    vi += 3;
   };
 
-  const stemColDark = new Color3(0.22, 0.36, 0.16);
-  const stemColTop = new Color3(0.28, 0.44, 0.19);
-  const sw = 0.0055;
-  const leanX = 0.011;
+  const stemColDark = new Color3(0.24, 0.36, 0.16);
+  const stemColTop = new Color3(0.32, 0.48, 0.2);
+  const sw = 0.008;
+  const leanX = 0.01;
   const leanZ = 0.007;
   addTri([-sw, 0, 0], [sw, 0, 0], [leanX, stemHeight, leanZ], stemColDark, [0, 0.15, 0.98]);
   addTri([0, 0, -sw], [0, 0, sw], [leanX, stemHeight, leanZ], stemColTop, [0.98, 0.15, 0]);
@@ -268,16 +290,14 @@ function createWildflowerMesh(
 }
 
 /**
- * Spatial-chunked, multi-LOD AAA meadow vegetation system for Iron Lion Arena:
+ * Spatial-chunked, multi-LOD AAA meadow vegetation system integrating both real GLB grass assets:
+ * - Primary GLB (`grass-clump-v1-lod0.glb`): lush alpha-masked, normal-mapped clumps at LOD0
+ * - Secondary GLB (`medium-meadow-grass-clump-25-cm-game-ready.glb`): dense opaque 25cm meadow clumps at LOD0
  * - 4×4 spatial partitioning (16 chunks of 10m × 10m) with automatic frustum culling
- * - 3 thin-instanced grass LOD tiers per chunk sharing ONE PBR material + dual GLSL/WGSL GPU wind shader
- *   - LOD0: 16 slender 3-segment curved blades (1.1–2.0 cm base width) for close eye-level realism
- *   - LOD1: 10 slim 2-segment curved blades matching LOD0 silhouette at mid distance
- *   - LOD2: 6 soft 1-segment blades keeping far courtyard meadow continuous & lush
- * - Zero CPU matrix uploads for wind animation (smooth travelling gusts run on GPU)
- * - Scales cleanly across Low, Medium, High, and Ultra quality profiles
- * - Sparse, small, muted wildflowers (white, yellow, light purple, occasional blush pink)
- * - Preserves climbing wall ivy & grounded corner shrubs
+ * - Seamless LOD1 (10-blade 2-seg) and LOD2 (6-blade 1-seg) transitions keeping distant courtyard lush & fast
+ * - Unified dual GLSL/WGSL GPU vertex wind shader with root-locking across all grass assets
+ * - Configurable shadow modes (`none` / `receive` / `cast_opaque`) per quality profile
+ * - Preserves sparse wildflowers, clover rosettes, climbing wall ivy, and corner shrubs
  */
 export function buildVegetationSystem(
   scene: Scene,
@@ -287,6 +307,7 @@ export function buildVegetationSystem(
   _getSoilWear: (x: number, z: number) => number,
   getRockClearance: (x: number, z: number) => number = () => 1,
   getRockEdgeBias: (x: number, z: number) => number = () => 0,
+  onAssetsReady?: () => void,
 ): VegetationResult {
   const root = new TransformNode('vegetation_root', scene);
   const extraMats: PBRMaterial[] = [];
@@ -296,10 +317,10 @@ export function buildVegetationSystem(
   const gridN = 4; // 4×4 spatial chunks (10m × 10m each)
   const chunkSize = ARENA_DIM.interiorSize / gridN;
 
-  // Shared thin-blade LOD geometry definitions (created once, shared across all 16 spatial chunks!)
-  const lod0Vd = buildThinGrassClumpVertexData(16, 0.1, 0.31, 0.27, 1.0, 3, 9911);
-  const lod1Vd = buildThinGrassClumpVertexData(10, 0.1, 0.3, 0.28, 1.28, 2, 6217);
-  const lod2Vd = buildThinGrassClumpVertexData(6, 0.11, 0.28, 0.3, 1.65, 1, 3187);
+  // Shared thin-blade LOD geometry definitions (tight baseSpread respects well/wall margins; high blade count fills gaps)
+  const lod0FallbackVd = buildThinGrassClumpVertexData(20, 0.11, 0.31, 0.19, 1.25, 3, 9911);
+  const lod1Vd = buildThinGrassClumpVertexData(16, 0.11, 0.3, 0.21, 1.48, 2, 6217);
+  const lod2Vd = buildThinGrassClumpVertexData(10, 0.12, 0.28, 0.24, 1.75, 1, 3187);
 
   const chunks: GrassChunk[] = [];
   for (let cz = 0; cz < gridN; cz++) {
@@ -309,11 +330,12 @@ export function buildVegetationSystem(
       const minZ = -half + cz * chunkSize;
       const maxZ = minZ + chunkSize;
 
-      const makeLodMesh = (lodIdx: number, vd: VertexData): Mesh => {
-        const m = new Mesh(`grass_c${cx}_${cz}_lod${lodIdx}`, scene);
+      const makeLodMesh = (label: string, vd: VertexData): Mesh => {
+        const m = new Mesh(`grass_c${cx}_${cz}_${label}`, scene);
         vd.applyToMesh(m, false);
         m.material = materials.grassBlade;
         m.receiveShadows = true;
+        m.thinInstanceEnablePicking = false;
         m.parent = root;
         m.setEnabled(false);
         return m;
@@ -324,10 +346,14 @@ export function buildVegetationSystem(
         maxX,
         minZ,
         maxZ,
-        lod0: makeLodMesh(0, lod0Vd),
-        lod1: makeLodMesh(1, lod1Vd),
-        lod2: makeLodMesh(2, lod2Vd),
-        hasData: false,
+        lod0Primary: null,
+        lod0Meadow: null,
+        lod0Fallback: makeLodMesh('lod0_fb', lod0FallbackVd),
+        lod1: makeLodMesh('lod1', lod1Vd),
+        lod2: makeLodMesh('lod2', lod2Vd),
+        hasPrimaryData: false,
+        hasMeadowData: false,
+        hasFallbackData: false,
         currentLod: -1,
       });
     }
@@ -434,17 +460,53 @@ export function buildVegetationSystem(
   const tmpP = new Vector3();
   const tmpS = new Vector3();
 
+  let loadedAssets: LoadedGrassAssets | null = null;
   let activeProfile = initialProfile;
-  let lastLodCamX = 1e9;
-  let lastLodCamZ = 1e9;
+  let lastLodCamX = 0;
+  let lastLodCamZ = -13;
+  let hasLodCam = false;
+  let disposed = false;
+
   let instanceCount = 0;
+  let primaryClumpCount = 0;
+  let meadowClumpCount = 0;
+  let fallbackLod0ClumpCount = 0;
+  let otherInstanceCount = 0;
+
+  // Architectural obstacle exclusion matching StoneWalls, SouthGate, and CentralWell exact footprints
+  const gateHalfW = ARENA_DIM.gate.blockWidth * 0.5 + 0.36;
+  const towerInner = half + 0.85 - (ARENA_DIM.cornerTowerSize + 0.64) * 0.5 - 0.08;
+  const buttHalfW = ARENA_DIM.buttressWidth * 0.5 + 0.08;
+  const buttDepth = ARENA_DIM.buttressDepth + 0.22;
+  const wallMargin = ARENA_DIM.plinthDepth + 0.1;
+
+  const isInsideArchitecture = (x: number, z: number): boolean => {
+    // Curtain wall plinth perimeter
+    if (Math.abs(x) > half - wallMargin || Math.abs(z) > half - wallMargin) return true;
+    // Central limestone well curb & opening
+    if (Math.hypot(x, z) < ARENA_DIM.well.outerRadius + 0.22) return true;
+    // Projecting South Gatehouse piers & closed doors
+    if (Math.abs(x) < gateHalfW && z < -half + 1.78) return true;
+    // Four corner bastion keep towers
+    if (Math.abs(x) > towerInner && Math.abs(z) > towerInner) return true;
+    // South stepped buttresses
+    if (z < -half + buttDepth && (Math.abs(x + 11.5) < buttHalfW || Math.abs(x - 11.5) < buttHalfW)) {
+      return true;
+    }
+    // North, West, East stepped buttresses
+    for (const bp of [-11.2, -3.7, 3.7, 11.2]) {
+      if (z > half - buttDepth && Math.abs(x - bp) < buttHalfW) return true;
+      if (x < -half + buttDepth && Math.abs(z - bp) < buttHalfW) return true;
+      if (x > half - buttDepth && Math.abs(z - bp) < buttHalfW) return true;
+    }
+    return false;
+  };
 
   const meadowMask = (x: number, z: number): number => {
-    const r = Math.hypot(x, z);
-    if (r < ARENA_DIM.well.outerRadius + 0.16) return 0;
+    if (isInsideArchitecture(x, z)) return 0;
 
     const rockClear = getRockClearance(x, z);
-    if (rockClear < 0.24) return 0;
+    if (rockClear < 0.26) return 0;
 
     const rockEdge = getRockEdgeBias(x, z);
     const wallDist = Math.min(half - Math.abs(x), half - Math.abs(z));
@@ -469,19 +531,69 @@ export function buildVegetationSystem(
     }
   };
 
+  const attachGlbChunkMeshes = () => {
+    if (!loadedAssets) return;
+    for (let i = 0; i < chunks.length; i++) {
+      const c = chunks[i];
+      const cx = i % gridN;
+      const cz = Math.floor(i / gridN);
+
+      if (loadedAssets.primary && !c.lod0Primary) {
+        const m = new Mesh(`grass_c${cx}_${cz}_glb_primary`, scene);
+        loadedAssets.primary.geometry.applyToMesh(m);
+        m.material = loadedAssets.primary.material;
+        m.hasVertexAlpha = false;
+        m.thinInstanceEnablePicking = false;
+        m.parent = root;
+        m.setEnabled(false);
+        c.lod0Primary = m;
+      }
+
+      if (loadedAssets.meadow && !c.lod0Meadow) {
+        const m = new Mesh(`grass_c${cx}_${cz}_glb_meadow`, scene);
+        loadedAssets.meadow.geometry.applyToMesh(m);
+        m.material = loadedAssets.meadow.material;
+        m.hasVertexAlpha = false;
+        m.thinInstanceEnablePicking = false;
+        m.parent = root;
+        m.setEnabled(false);
+        c.lod0Meadow = m;
+      }
+    }
+  };
+
+  const applyShadowSettings = () => {
+    const receive = activeProfile.grassShadowMode !== 'none';
+    for (const c of chunks) {
+      if (c.lod0Primary) c.lod0Primary.receiveShadows = receive;
+      if (c.lod0Meadow) c.lod0Meadow.receiveShadows = receive;
+      c.lod0Fallback.receiveShadows = receive;
+      c.lod1.receiveShadows = receive;
+      c.lod2.receiveShadows = receive;
+    }
+  };
+
+  const hasAnyGlb = () => !!(loadedAssets?.primary || loadedAssets?.meadow);
+
   const updateChunkLods = (camX: number, camZ: number, force = false) => {
-    if (!force && Math.hypot(camX - lastLodCamX, camZ - lastLodCamZ) < 0.25) return;
+    if (!force && hasLodCam && Math.hypot(camX - lastLodCamX, camZ - lastLodCamZ) < 0.25) return;
     lastLodCamX = camX;
     lastLodCamZ = camZ;
+    hasLodCam = true;
 
+    const accentD = activeProfile.primaryAccentDist;
     const nearD = activeProfile.grassLodNearDist;
     const midD = activeProfile.grassLodMidDist;
     const farD = activeProfile.grassLodFarDist;
+    const useGlb = hasAnyGlb() && nearD > 0;
 
     for (let i = 0; i < chunks.length; i++) {
       const c = chunks[i];
-      if (!c.hasData) {
-        c.lod0.setEnabled(false);
+      const hasAny = c.hasPrimaryData || c.hasMeadowData || c.hasFallbackData;
+      if (!hasAny) {
+        c.lod0Primary?.setEnabled(false);
+        c.lod0Meadow?.setEnabled(false);
+        c.lod0Fallback.setEnabled(false);
         c.lod1.setEnabled(false);
         c.lod2.setEnabled(false);
         c.currentLod = -1;
@@ -492,40 +604,254 @@ export function buildVegetationSystem(
       const qz = clamp(camZ, c.minZ, c.maxZ);
       const d = Math.hypot(camX - qx, camZ - qz);
 
-      const nextLod: -1 | 0 | 1 | 2 = d <= nearD ? 0 : d <= midD ? 1 : d <= farD ? 2 : -1;
-      if (nextLod !== c.currentLod || force) {
+      const nextLod: -1 | 0 | 1 | 2 =
+        nearD > 0 && d <= nearD ? 0 : d <= midD ? 1 : d <= farD ? 2 : -1;
+      const showPrimaryAccent = useGlb && nextLod === 0 && accentD > 0 && d <= accentD && c.hasPrimaryData;
+      const primaryActive = c.lod0Primary?.isEnabled() ?? false;
+
+      if (nextLod !== c.currentLod || showPrimaryAccent !== primaryActive || force) {
         c.currentLod = nextLod;
-        c.lod0.setEnabled(nextLod === 0);
-        c.lod1.setEnabled(nextLod === 1);
-        c.lod2.setEnabled(nextLod === 2);
+        if (nextLod === 0 && useGlb) {
+          c.lod0Primary?.setEnabled(showPrimaryAccent);
+          c.lod0Meadow?.setEnabled(c.hasMeadowData);
+          c.lod0Fallback.setEnabled(false);
+          // Curved 16-blade supporting meadow carpet fills every gap seamlessly beneath & between GLB clumps
+          c.lod1.setEnabled(c.hasFallbackData);
+          c.lod2.setEnabled(false);
+        } else if (nextLod === 0) {
+          c.lod0Primary?.setEnabled(false);
+          c.lod0Meadow?.setEnabled(false);
+          c.lod0Fallback.setEnabled(c.hasFallbackData);
+          c.lod1.setEnabled(false);
+          c.lod2.setEnabled(false);
+        } else {
+          c.lod0Primary?.setEnabled(false);
+          c.lod0Meadow?.setEnabled(false);
+          c.lod0Fallback.setEnabled(false);
+          c.lod1.setEnabled(nextLod === 1 && c.hasFallbackData);
+          c.lod2.setEnabled(nextLod === 2 && c.hasFallbackData);
+        }
       }
     }
   };
 
-  const populate = (profile: QualityProfile) => {
+  const syncWindStrength = (strength: number) => {
+    materials.grassWind.windStrength = strength;
+    if (loadedAssets?.primary) {
+      loadedAssets.primary.windPlugin.windStrength = strength;
+    }
+    if (loadedAssets?.meadow) {
+      loadedAssets.meadow.windPlugin.windStrength = strength * 0.92;
+    }
+  };
+
+  const syncTotalInstanceCount = () => {
+    instanceCount =
+      (hasAnyGlb() ? primaryClumpCount + meadowClumpCount : fallbackLod0ClumpCount) + otherInstanceCount;
+  };
+
+  /** Populates ONLY the GLB grass thin-instance layers (no rebuild of procedural grass, flowers, ivy, or shrubs). */
+  const populateGlbLayers = (profile: QualityProfile) => {
+    activeProfile = profile;
+    syncWindStrength(profile.windStrength);
+    attachGlbChunkMeshes();
+
+    const rngPrimary = createRng(8831);
+    const rngMeadow = createRng(3517);
+    primaryClumpCount = 0;
+    meadowClumpCount = 0;
+
+    // Selective foreground accent layer (`grass-clump-v1-lod0.glb` — disabled on Low to avoid alpha overdraw)
+    const primaryMats: number[][] = chunks.map(() => []);
+    const primaryCols: number[][] = chunks.map(() => []);
+    const primaryPositionsByChunk: { x: number; z: number }[][] = chunks.map(() => []);
+    if (loadedAssets?.primary && profile.primaryGlbDensity > 0 && profile.primaryAccentDist > 0) {
+      const pStep = 2.0 / Math.sqrt(Math.max(0.15, profile.primaryGlbDensity));
+      for (let gx = -half + 0.5; gx <= half - 0.5; gx += pStep) {
+        for (let gz = -half + 0.5; gz <= half - 0.5; gz += pStep) {
+          const jitterX = (rngPrimary() - 0.5) * pStep * 0.88;
+          const jitterZ = (rngPrimary() - 0.5) * pStep * 0.88;
+          const warpX = (fbm2D(gx * 0.24 + 4.1, gz * 0.24 - 2.7, 2, 1301) - 0.5) * pStep * 0.75;
+          const warpZ = (fbm2D(gx * 0.24 - 6.3, gz * 0.24 + 5.1, 2, 1453) - 0.5) * pStep * 0.75;
+          const x = gx + jitterX + warpX;
+          const z = gz + jitterZ + warpZ;
+          const mask = meadowMask(x, z);
+          if (mask < 0.2) continue;
+
+          // Rolling organic height swells instead of punching bald pockets
+          const patchDens = fbm2D(x * 0.22 - 1.9, z * 0.22 + 7.4, 2, 1609);
+
+          const ix = clamp(Math.floor((x + half) / chunkSize), 0, gridN - 1);
+          const iz = clamp(Math.floor((z + half) / chunkSize), 0, gridN - 1);
+          const cIdx = iz * gridN + ix;
+
+          const r = Math.hypot(x, z);
+          const gy = getHeight(x, z);
+          const wallDist = Math.min(half - Math.abs(x), half - Math.abs(z));
+          const rockEdge = getRockEdgeBias(x, z);
+          const inCentralArena = r < 5.2;
+
+          // Normalized base height is 0.33m, footprint ~0.43×0.46m -> lush overlapping meadow tufts
+          const scaleXZ = 0.96 + rngPrimary() * 0.62;
+          const lushBonus = !inCentralArena && (wallDist < 2.6 || rockEdge > 0.2) ? 0.18 : 0;
+          const heightSwell = (patchDens - 0.5) * 0.22;
+          const scaleY = clamp(
+            (inCentralArena ? 0.72 : 0.84) + rngPrimary() * 0.44 + heightSwell + lushBonus * rngPrimary(),
+            0.62,
+            1.42,
+          );
+
+          tmpP.set(x, gy - 0.025, z);
+          Quaternion.RotationYawPitchRollToRef(
+            rngPrimary() * Math.PI * 2,
+            (rngPrimary() - 0.5) * 0.15,
+            (rngPrimary() - 0.5) * 0.15,
+            tmpQ,
+          );
+          tmpS.set(scaleXZ, scaleY, scaleXZ);
+          Matrix.ComposeToRef(tmpS, tmpQ, tmpP, tmpM);
+
+          const lightPatch = smoothRange(0.4, 0.82, fbm2D(x * 0.2 - 3.5, z * 0.2 + 8.1, 2, 419));
+          const olivePatch = smoothRange(0.52, 0.88, fbm2D(x * 0.26 + 6.4, z * 0.26 + 2.9, 2, 1217));
+          const shade = (wallDist < 2.6 ? 0.88 : 0.94) + rngPrimary() * 0.1;
+          const cr = clamp((0.94 + lightPatch * 0.09 + olivePatch * 0.04) * shade, 0.8, 1.06);
+          const cg = clamp((0.98 + lightPatch * 0.07 - olivePatch * 0.04) * shade, 0.84, 1.08);
+          const cb = clamp((0.92 + lightPatch * 0.04 - olivePatch * 0.05) * shade, 0.78, 1.02);
+
+          primaryMats[cIdx].push(...tmpM.toArray());
+          primaryCols[cIdx].push(cr, cg, cb, 1);
+          primaryPositionsByChunk[cIdx].push({ x, z });
+          primaryClumpCount++;
+        }
+      }
+    }
+
+    // Primary workhorse GLB layer (`medium-meadow-grass-clump-25-cm-game-ready.glb` — opaque, zero alpha overdraw)
+    const meadowMats: number[][] = chunks.map(() => []);
+    const meadowCols: number[][] = chunks.map(() => []);
+    // Tight center-only guard (0.14m) prevents exact z-fighting while allowing lush overlapping meadow blades
+    const minOverlapDist2 = 0.14 * 0.14;
+    if (loadedAssets?.meadow && profile.meadowGlbDensity > 0 && profile.grassLodNearDist > 0) {
+      const mStep = 1.44 / Math.sqrt(Math.max(0.2, profile.meadowGlbDensity));
+      for (let gx = -half + 0.42; gx <= half - 0.42; gx += mStep) {
+        for (let gz = -half + 0.42; gz <= half - 0.42; gz += mStep) {
+          const jitterX = (rngMeadow() - 0.5) * mStep * 0.9;
+          const jitterZ = (rngMeadow() - 0.5) * mStep * 0.9;
+          const warpX = (fbm2D(gx * 0.31 - 4.4, gz * 0.31 + 3.8, 2, 1787) - 0.5) * mStep * 0.78;
+          const warpZ = (fbm2D(gx * 0.31 + 2.3, gz * 0.31 - 6.1, 2, 1913) - 0.5) * mStep * 0.78;
+          const x = gx + jitterX + warpX;
+          const z = gz + jitterZ + warpZ;
+          const mask = meadowMask(x, z);
+          if (mask < 0.16) continue;
+
+          const ix = clamp(Math.floor((x + half) / chunkSize), 0, gridN - 1);
+          const iz = clamp(Math.floor((z + half) / chunkSize), 0, gridN - 1);
+          const cIdx = iz * gridN + ix;
+
+          // Avoid exact clump-center stacking with primary GLBs in the same cell
+          const pList = primaryPositionsByChunk[cIdx];
+          let overlapsPrimary = false;
+          for (let pi = 0; pi < pList.length; pi++) {
+            const dx = x - pList[pi].x;
+            const dz = z - pList[pi].z;
+            if (dx * dx + dz * dz < minOverlapDist2) {
+              overlapsPrimary = true;
+              break;
+            }
+          }
+          if (overlapsPrimary) continue;
+
+          const r = Math.hypot(x, z);
+          const gy = getHeight(x, z);
+          const wallDist = Math.min(half - Math.abs(x), half - Math.abs(z));
+          const rockEdge = getRockEdgeBias(x, z);
+          const inCentralArena = r < 5.6;
+          const heightSwell = (fbm2D(x * 0.25 + 5.1, z * 0.25 - 3.7, 2, 1511) - 0.5) * 0.24;
+
+          // Exact 0.245m height, base footprint ~0.26×0.30m -> fuller interlocking meadow tufts (~0.36–0.54m wide)
+          const scaleXZ = 1.15 + rngMeadow() * 0.78;
+          const edgeBoost = !inCentralArena && (wallDist < 2.6 || rockEdge > 0.22) ? 0.2 : 0;
+          const scaleY = clamp(
+            (inCentralArena ? 0.78 : 0.92) + rngMeadow() * 0.48 + heightSwell + edgeBoost * rngMeadow(),
+            0.68,
+            1.58,
+          );
+
+          tmpP.set(x, gy - 0.022, z);
+          Quaternion.RotationYawPitchRollToRef(
+            rngMeadow() * Math.PI * 2,
+            (rngMeadow() - 0.5) * 0.16,
+            (rngMeadow() - 0.5) * 0.16,
+            tmpQ,
+          );
+          tmpS.set(scaleXZ, scaleY, scaleXZ);
+          Matrix.ComposeToRef(tmpS, tmpQ, tmpP, tmpM);
+
+          const lightPatch = smoothRange(0.42, 0.82, fbm2D(x * 0.19 - 3, z * 0.19 + 9, 2, 419));
+          const olivePatch = smoothRange(0.5, 0.86, fbm2D(x * 0.24 + 8.4, z * 0.24 + 3.1, 2, 1217));
+          const shade = (wallDist < 2.8 ? 0.88 : 0.94) + rngMeadow() * 0.1;
+          const cr = clamp((0.92 + lightPatch * 0.11 + olivePatch * 0.04 + (rngMeadow() - 0.5) * 0.06) * shade, 0.78, 1.08);
+          const cg = clamp((0.98 + lightPatch * 0.08 - olivePatch * 0.04 + (rngMeadow() - 0.5) * 0.06) * shade, 0.82, 1.09);
+          const cb = clamp((0.88 + lightPatch * 0.04 - olivePatch * 0.06 + (rngMeadow() - 0.5) * 0.04) * shade, 0.72, 1.02);
+
+          meadowMats[cIdx].push(...tmpM.toArray());
+          meadowCols[cIdx].push(cr, cg, cb, 1);
+          meadowClumpCount++;
+        }
+      }
+    }
+
+    for (let i = 0; i < chunks.length; i++) {
+      const c = chunks[i];
+
+      c.hasPrimaryData = primaryMats[i].length > 0 && c.lod0Primary !== null;
+      if (c.hasPrimaryData && c.lod0Primary) {
+        c.lod0Primary.thinInstanceSetBuffer('matrix', new Float32Array(primaryMats[i]), 16, true);
+        c.lod0Primary.thinInstanceSetBuffer('color', new Float32Array(primaryCols[i]), 4, true);
+        c.lod0Primary.refreshBoundingInfo();
+      } else {
+        c.lod0Primary?.setEnabled(false);
+      }
+
+      c.hasMeadowData = meadowMats[i].length > 0 && c.lod0Meadow !== null;
+      if (c.hasMeadowData && c.lod0Meadow) {
+        c.lod0Meadow.thinInstanceSetBuffer('matrix', new Float32Array(meadowMats[i]), 16, true);
+        c.lod0Meadow.thinInstanceSetBuffer('color', new Float32Array(meadowCols[i]), 4, true);
+        c.lod0Meadow.refreshBoundingInfo();
+      } else {
+        c.lod0Meadow?.setEnabled(false);
+      }
+    }
+
+    syncTotalInstanceCount();
+    applyShadowSettings();
+    updateChunkLods(lastLodCamX, lastLodCamZ, true);
+  };
+
+  /** Populates procedural thin-blade LODs, clover, wildflowers, ivy, shrubs, and flowerAnchors. */
+  const populateProceduralAndProps = (profile: QualityProfile) => {
     activeProfile = profile;
     const density = profile.grassDensity;
-    materials.grassWind.windStrength = profile.windStrength;
+    syncWindStrength(profile.windStrength);
 
     const rng = createRng(5179);
-    instanceCount = 0;
+    fallbackLod0ClumpCount = 0;
+    otherInstanceCount = 0;
     flowerAnchors.length = 0;
 
-    // Accumulate thin-instance matrices & colors per spatial 10m×10m chunk
-    const chunkMats: number[][] = chunks.map(() => []);
-    const chunkCols: number[][] = chunks.map(() => []);
+    // Mid/Far procedural thin-blade meadow layer (also serves as instant frame-1 / offline LOD0 fallback)
+    const fbMats: number[][] = chunks.map(() => []);
+    const fbCols: number[][] = chunks.map(() => []);
+    const cellStep = 0.56 / Math.sqrt(Math.max(0.35, density));
 
-    const cellStep = 0.52 / Math.sqrt(Math.max(0.35, density));
-    for (let gx = -half + 0.28; gx <= half - 0.28; gx += cellStep) {
-      for (let gz = -half + 0.28; gz <= half - 0.28; gz += cellStep) {
-        const warpX = (fbm2D(gx * 0.28 + 1.7, gz * 0.28 - 3.3, 2, 709) - 0.5) * cellStep * 1.2;
-        const warpZ = (fbm2D(gx * 0.28 - 5.1, gz * 0.28 + 2.9, 2, 919) - 0.5) * cellStep * 1.2;
+    for (let gx = -half + 0.34; gx <= half - 0.34; gx += cellStep) {
+      for (let gz = -half + 0.34; gz <= half - 0.34; gz += cellStep) {
+        const warpX = (fbm2D(gx * 0.28 + 1.7, gz * 0.28 - 3.3, 2, 709) - 0.5) * cellStep * 1.25;
+        const warpZ = (fbm2D(gx * 0.28 - 5.1, gz * 0.28 + 2.9, 2, 919) - 0.5) * cellStep * 1.25;
         const x = gx + warpX;
         const z = gz + warpZ;
-        if (Math.abs(x) > half - 0.16 || Math.abs(z) > half - 0.16) continue;
-
         const mask = meadowMask(x, z);
-        if (mask < 0.12) continue;
+        if (mask < 0.14) continue;
 
         const ix = clamp(Math.floor((x + half) / chunkSize), 0, gridN - 1);
         const iz = clamp(Math.floor((z + half) / chunkSize), 0, gridN - 1);
@@ -536,45 +862,52 @@ export function buildVegetationSystem(
         const gy = getHeight(x, z);
         const wallDist = Math.min(half - Math.abs(x), half - Math.abs(z));
         const inWallShade = wallDist < 2.8;
-        const inCentralArena = r < 6.2;
+        const inCentralArena = r < 5.6;
 
         const lightPatch = smoothRange(0.42, 0.82, fbm2D(x * 0.19 - 3, z * 0.19 + 9, 2, 419));
         const olivePatch = smoothRange(0.5, 0.86, fbm2D(x * 0.24 + 8.4, z * 0.24 + 3.1, 2, 1217));
         const heightVar = fbm2D(x * 0.3 + 9.4, z * 0.3 - 6.1, 2, 613);
 
-        const scaleXZ = 1.0 + rng() * 0.52 * (0.75 + mask * 0.3);
-        const tallBonus = !inCentralArena && (inWallShade || rockEdge > 0.2 || heightVar > 0.56) ? 0.32 : 0;
-        const scaleY = (inCentralArena ? 0.68 : 0.82) + rng() * 0.42 + tallBonus * rng();
+        const scaleXZ = 0.94 + rng() * 0.42 * (0.8 + mask * 0.25);
+        const tallBonus = !inCentralArena && (inWallShade || rockEdge > 0.2 || heightVar > 0.56) ? 0.28 : 0;
+        const heightSwell = (heightVar - 0.5) * 0.2;
+        const scaleY = clamp(
+          (inCentralArena ? 0.74 : 0.86) + rng() * 0.44 + heightSwell + tallBonus * rng(),
+          0.62,
+          1.46,
+        );
 
         tmpP.set(x, gy - 0.024, z);
-        Quaternion.RotationYawPitchRollToRef(rng() * Math.PI * 2, (rng() - 0.5) * 0.14, (rng() - 0.5) * 0.14, tmpQ);
+        Quaternion.RotationYawPitchRollToRef(rng() * Math.PI * 2, (rng() - 0.5) * 0.15, (rng() - 0.5) * 0.15, tmpQ);
         tmpS.set(scaleXZ, scaleY, scaleXZ);
         Matrix.ComposeToRef(tmpS, tmpQ, tmpP, tmpM);
 
-        const shade = (inWallShade ? 0.85 : 0.91) + rng() * 0.11;
-        const cr = clamp((0.9 + lightPatch * 0.12 + olivePatch * 0.04 + (rng() - 0.5) * 0.08) * shade, 0.72, 1.05);
-        const cg = clamp((0.97 + lightPatch * 0.08 - olivePatch * 0.05 + (rng() - 0.5) * 0.08) * shade, 0.78, 1.08);
+        const shade = (inWallShade ? 0.86 : 0.92) + rng() * 0.1;
+        const cr = clamp((0.92 + lightPatch * 0.1 + olivePatch * 0.04 + (rng() - 0.5) * 0.08) * shade, 0.72, 1.05);
+        const cg = clamp((0.97 + lightPatch * 0.08 - olivePatch * 0.04 + (rng() - 0.5) * 0.08) * shade, 0.78, 1.06);
         const cb = clamp((0.86 + lightPatch * 0.04 - olivePatch * 0.06 + (rng() - 0.5) * 0.05) * shade, 0.64, 0.96);
 
-        chunkMats[cIdx].push(...tmpM.toArray());
-        chunkCols[cIdx].push(cr, cg, cb, 1);
-        instanceCount++;
+        fbMats[cIdx].push(...tmpM.toArray());
+        fbCols[cIdx].push(cr, cg, cb, 1);
+        fallbackLod0ClumpCount++;
       }
     }
 
     for (let i = 0; i < chunks.length; i++) {
       const c = chunks[i];
-      const mats = chunkMats[i];
-      const cols = chunkCols[i];
-      c.hasData = mats.length > 0;
-      if (c.hasData) {
-        const matBuf = new Float32Array(mats);
-        const colBuf = new Float32Array(cols);
-        for (const m of [c.lod0, c.lod1, c.lod2]) {
-          m.thinInstanceSetBuffer('matrix', matBuf, 16, true);
-          m.thinInstanceSetBuffer('color', colBuf, 4, true);
+      c.hasFallbackData = fbMats[i].length > 0;
+      if (c.hasFallbackData) {
+        const fbMatBuf = new Float32Array(fbMats[i]);
+        const fbColBuf = new Float32Array(fbCols[i]);
+        for (const m of [c.lod0Fallback, c.lod1, c.lod2]) {
+          m.thinInstanceSetBuffer('matrix', fbMatBuf, 16, true);
+          m.thinInstanceSetBuffer('color', fbColBuf, 4, true);
           m.refreshBoundingInfo();
         }
+      } else {
+        c.lod0Fallback.setEnabled(false);
+        c.lod1.setEnabled(false);
+        c.lod2.setEnabled(false);
       }
     }
 
@@ -585,7 +918,7 @@ export function buildVegetationSystem(
     for (let i = 0; i < cloverCount; i++) {
       const cx = (rng() * 2 - 1) * (half - 0.6);
       const cz = (rng() * 2 - 1) * (half - 0.6);
-      if (Math.hypot(cx, cz) < ARENA_DIM.well.outerRadius + 0.4) continue;
+      if (isInsideArchitecture(cx, cz)) continue;
       if (getRockClearance(cx, cz) < 0.35) continue;
       const rockEdge = getRockEdgeBias(cx, cz);
       const wallDist = Math.min(half - Math.abs(cx), half - Math.abs(cz));
@@ -599,7 +932,7 @@ export function buildVegetationSystem(
       cloverMats.push(...tmpM.toArray());
       const v = 0.86 + rng() * 0.14;
       cloverCols.push(v * 0.94, v, v * 0.88, 1);
-      instanceCount++;
+      otherInstanceCount++;
     }
     applyBuffer(clover.mesh, cloverMats, cloverCols);
 
@@ -676,7 +1009,7 @@ export function buildVegetationSystem(
           pinkCols.push(cr, cg, cb, 1);
         }
         added++;
-        instanceCount++;
+        otherInstanceCount++;
       }
     }
 
@@ -731,7 +1064,7 @@ export function buildVegetationSystem(
         frondMats.push(...tmpM.toArray());
         const vShade = clamp(0.66 + (ly / cl.h) * 0.28 + (rng() - 0.5) * 0.12, 0.52, 0.98);
         frondCols.push(vShade * 0.95, vShade, vShade * 0.87, 1);
-        instanceCount++;
+        otherInstanceCount++;
       }
     }
 
@@ -754,21 +1087,78 @@ export function buildVegetationSystem(
         frondMats.push(...tmpM.toArray());
         const bShade = inner ? 0.56 + rng() * 0.12 : 0.76 + rng() * 0.16;
         frondCols.push(bShade * 0.93, bShade, bShade * 0.85, 1);
-        instanceCount++;
+        otherInstanceCount++;
       }
     }
 
     applyBuffer(frondProto, frondMats, frondCols);
-
-    // Refresh chunk LOD selection immediately for current camera location
-    updateChunkLods(0, -13, true);
   };
 
-  populate(initialProfile);
+  const populateAll = (profile: QualityProfile) => {
+    populateProceduralAndProps(profile);
+    if (hasAnyGlb()) {
+      populateGlbLayers(profile);
+    } else {
+      syncTotalInstanceCount();
+      applyShadowSettings();
+      updateChunkLods(lastLodCamX, lastLodCamZ, true);
+    }
+  };
+
+  // Initial fast procedural frame-1 population (instant meadow on startup before GLB download finishes)
+  populateAll(initialProfile);
+
+  let loadPromise: Promise<void> | null = null;
+  const loadGlbAssets = (isCancelled: () => boolean = () => false): Promise<void> => {
+    if (loadPromise) return loadPromise;
+    loadPromise = loadGrassGlbAssets(scene, () => disposed || isCancelled()).then((assets) => {
+      if (disposed || isCancelled()) {
+        assets.dispose();
+        return;
+      }
+      loadedAssets = assets;
+      if (hasAnyGlb()) {
+        // Populate ONLY the GLB layers — zero rebuild of procedural grass, flowers, ivy, or shrubs!
+        populateGlbLayers(activeProfile);
+        onAssetsReady?.();
+      }
+    });
+    return loadPromise;
+  };
+
+  const getShadowCasters = (): Mesh[] => {
+    if (activeProfile.grassShadowMode !== 'cast_opaque') return [];
+    const casters: Mesh[] = [];
+    for (const c of chunks) {
+      // Only cast shadows from opaque 25cm meadow GLB clumps (zero alpha-test shadow cost!)
+      if (c.hasMeadowData && c.lod0Meadow) {
+        casters.push(c.lod0Meadow);
+      }
+    }
+    return casters;
+  };
+
+  const getAssetStats = (): VegetationAssetStats => ({
+    primaryGlbLoaded: !!loadedAssets?.primary,
+    meadowGlbLoaded: !!loadedAssets?.meadow,
+    primaryClumpCount,
+    meadowClumpCount,
+    fallbackLod0ClumpCount,
+    otherInstanceCount,
+    totalInstanceCount: instanceCount,
+    primaryTrisPerClump: loadedAssets?.primary?.triangleCount ?? 0,
+    meadowTrisPerClump: loadedAssets?.meadow?.triangleCount ?? 0,
+  });
 
   const update = (dt: number, cameraPos?: Vector3) => {
-    // Advance GPU vertex wind shader clock (zero CPU matrix updates!)
+    // Advance GPU vertex wind shader clock across all grass materials (zero CPU matrix updates!)
     materials.grassWind.windTime += dt;
+    if (loadedAssets?.primary) {
+      loadedAssets.primary.windPlugin.windTime = materials.grassWind.windTime;
+    }
+    if (loadedAssets?.meadow) {
+      loadedAssets.meadow.windPlugin.windTime = materials.grassWind.windTime;
+    }
     if (cameraPos) {
       updateChunkLods(cameraPos.x, cameraPos.z);
     }
@@ -780,11 +1170,19 @@ export function buildVegetationSystem(
       return instanceCount;
     },
     flowerAnchors,
-    applyQuality: (profile: QualityProfile) => populate(profile),
+    loadGlbAssets,
+    getShadowCasters,
+    getAssetStats,
+    applyQuality: (profile: QualityProfile) => populateAll(profile),
     update,
     dispose: () => {
-      for (const m of extraMats) m.dispose();
+      if (disposed) return;
+      disposed = true;
+      // Dispose cell meshes FIRST so shared GLB Geometry references are released cleanly before disposal
       root.dispose();
+      loadedAssets?.dispose();
+      loadedAssets = null;
+      for (const m of extraMats) m.dispose();
     },
   };
 }

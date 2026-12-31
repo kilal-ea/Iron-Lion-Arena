@@ -20,15 +20,22 @@ export interface ArenaStats {
   fps: number;
 }
 
+export type GrassShadowMode = 'none' | 'receive' | 'cast_opaque';
+
 export interface QualityProfile {
   label: string;
   shadowMapSize: number;
   shadowFilterQuality: 'low' | 'medium' | 'high';
+  grassShadowMode: GrassShadowMode;
   hardwareScalingLevel: number;
   msaaSamples: number;
   enableSSAO: boolean;
   enableBloom: boolean;
   grassDensity: number;
+  primaryGlbDensity: number;
+  meadowGlbDensity: number;
+  /** Maximum closest-AABB distance (m) for alpha-masked primary GLB foreground accents (0 disables). */
+  primaryAccentDist: number;
   grassLodNearDist: number;
   grassLodMidDist: number;
   grassLodFarDist: number;
@@ -39,11 +46,11 @@ export interface QualityProfile {
 }
 
 /**
- * Scalable graphics quality profiles:
- * - Low: tuned for weak integrated GPUs (e.g. Intel HD 520) during development/testing
- * - Medium: balanced desktop / laptop experience
- * - High: crisp dense meadow & 4K cached shadows for mid-to-high dedicated GPUs
- * - Ultra: maximum visual fidelity for modern gaming PCs (densest LOD0 grass, 1024px ground, SSAO, 16x aniso)
+ * Scalable graphics quality profiles tuned for a dense continuous meadow across the 40m × 40m courtyard:
+ * - Low: lush procedural carpet with moderate full-courtyard opaque meadow GLB and mid-range primary GLB accents
+ * - Medium: dense overlapping procedural + opaque meadow GLB across the whole courtyard with wide primary GLB coverage
+ * - High: rich full-courtyard layering of both GLB grass assets over a dense curved-blade procedural base
+ * - Ultra: maximum continuous meadow density with both GLB assets active across every courtyard cell
  *
  * Butterfly counts remain ~50% lower than the original repository values (16 / 28 / 44 -> 8 / 14 / 22 / 22).
  */
@@ -52,15 +59,19 @@ export const QUALITY_PROFILES: Record<QualityTier, QualityProfile> = {
     label: 'Low',
     shadowMapSize: 1024,
     shadowFilterQuality: 'low',
+    grassShadowMode: 'none',
     hardwareScalingLevel: 1.25,
     msaaSamples: 1,
     enableSSAO: false,
     enableBloom: false,
-    grassDensity: 0.52,
-    grassLodNearDist: 10.5,
-    grassLodMidDist: 21.0,
-    grassLodFarDist: 38.0,
-    windStrength: 0.032,
+    grassDensity: 1.55,
+    primaryGlbDensity: 0.45,
+    meadowGlbDensity: 1.1,
+    primaryAccentDist: 16.0,
+    grassLodNearDist: 34.0,
+    grassLodMidDist: 52.0,
+    grassLodFarDist: 68.0,
+    windStrength: 0.025,
     groundAnisotropy: 2,
     groundTexSize: 512,
     butterflyCount: 8,
@@ -69,15 +80,19 @@ export const QUALITY_PROFILES: Record<QualityTier, QualityProfile> = {
     label: 'Medium',
     shadowMapSize: 2048,
     shadowFilterQuality: 'medium',
+    grassShadowMode: 'receive',
     hardwareScalingLevel: 1.0,
     msaaSamples: 2,
     enableSSAO: false,
     enableBloom: true,
-    grassDensity: 0.85,
-    grassLodNearDist: 14.5,
-    grassLodMidDist: 29.0,
-    grassLodFarDist: 52.0,
-    windStrength: 0.04,
+    grassDensity: 2.3,
+    primaryGlbDensity: 1.05,
+    meadowGlbDensity: 2.15,
+    primaryAccentDist: 30.0,
+    grassLodNearDist: 48.0,
+    grassLodMidDist: 62.0,
+    grassLodFarDist: 75.0,
+    windStrength: 0.036,
     groundAnisotropy: 4,
     groundTexSize: 512,
     butterflyCount: 14,
@@ -86,15 +101,19 @@ export const QUALITY_PROFILES: Record<QualityTier, QualityProfile> = {
     label: 'High',
     shadowMapSize: 4096,
     shadowFilterQuality: 'high',
+    grassShadowMode: 'cast_opaque',
     hardwareScalingLevel: 1.0,
     msaaSamples: 4,
     enableSSAO: false,
     enableBloom: true,
-    grassDensity: 1.18,
-    grassLodNearDist: 20.0,
-    grassLodMidDist: 38.0,
-    grassLodFarDist: 62.0,
-    windStrength: 0.045,
+    grassDensity: 3.1,
+    primaryGlbDensity: 1.65,
+    meadowGlbDensity: 3.1,
+    primaryAccentDist: 48.0,
+    grassLodNearDist: 62.0,
+    grassLodMidDist: 72.0,
+    grassLodFarDist: 82.0,
+    windStrength: 0.044,
     groundAnisotropy: 8,
     groundTexSize: 1024,
     butterflyCount: 22,
@@ -103,14 +122,18 @@ export const QUALITY_PROFILES: Record<QualityTier, QualityProfile> = {
     label: 'Ultra',
     shadowMapSize: 4096,
     shadowFilterQuality: 'high',
+    grassShadowMode: 'cast_opaque',
     hardwareScalingLevel: 1.0,
     msaaSamples: 4,
     enableSSAO: true,
     enableBloom: true,
-    grassDensity: 1.5,
-    grassLodNearDist: 28.0,
-    grassLodMidDist: 48.0,
-    grassLodFarDist: 70.0,
+    grassDensity: 3.9,
+    primaryGlbDensity: 2.25,
+    meadowGlbDensity: 4.1,
+    primaryAccentDist: 62.0,
+    grassLodNearDist: 72.0,
+    grassLodMidDist: 80.0,
+    grassLodFarDist: 90.0,
     windStrength: 0.05,
     groundAnisotropy: 16,
     groundTexSize: 1024,

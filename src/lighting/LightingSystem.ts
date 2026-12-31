@@ -29,6 +29,7 @@ export class LightingSystem {
   private pipeline: DefaultRenderingPipeline | null = null;
   private ssao: SSAO2RenderingPipeline | null = null;
   private shadowCasters: Mesh[] = [];
+  private extraShadowCasters: Mesh[] = [];
   private currentPreset: LightingPreset;
   private currentQuality: QualityTier;
   private camera: Camera;
@@ -106,6 +107,18 @@ export class LightingSystem {
 
   public registerShadowCasters(meshes: Mesh[]): void {
     this.shadowCasters = meshes;
+    for (const m of meshes) {
+      this.shadowGenerator.addShadowCaster(m, false);
+    }
+    this.invalidateStaticShadows();
+  }
+
+  /** Swaps optional dynamic/vegetation shadow casters (e.g. opaque GLB meadow grass on High/Ultra) cleanly. */
+  public setExtraShadowCasters(meshes: Mesh[]): void {
+    for (const prev of this.extraShadowCasters) {
+      this.shadowGenerator.removeShadowCaster(prev, false);
+    }
+    this.extraShadowCasters = meshes;
     for (const m of meshes) {
       this.shadowGenerator.addShadowCaster(m, false);
     }
@@ -254,6 +267,9 @@ export class LightingSystem {
     this.shadowGenerator.dispose();
     this.shadowGenerator = this.createShadowGenerator(profile.shadowMapSize);
     for (const m of this.shadowCasters) {
+      this.shadowGenerator.addShadowCaster(m, false);
+    }
+    for (const m of this.extraShadowCasters) {
       this.shadowGenerator.addShadowCaster(m, false);
     }
     this.invalidateStaticShadows();

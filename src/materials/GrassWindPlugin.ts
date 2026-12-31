@@ -19,9 +19,12 @@ import {
 export class GrassWindPlugin extends MaterialPluginBase {
   public windTime = 0;
   public windStrength = 0.04;
+  /** Multiplier mapping local vertex Y (meters above ground base) to [0..1] bend factor (e.g. 1 / clumpHeight). */
+  public windHeightScale = 3.3;
 
-  constructor(material: Material) {
-    super(material, 'GrassWind', 200, { GRASS_WIND: false }, true, true, false);
+  constructor(material: Material, name = 'GrassWind', windHeightScale = 3.3) {
+    super(material, name, 200, { GRASS_WIND: false }, true, true, false);
+    this.windHeightScale = windHeightScale;
     this._enable(true);
   }
 
@@ -41,13 +44,15 @@ export class GrassWindPlugin extends MaterialPluginBase {
     const ubo = [
       { name: 'uWindTime', size: 1, type: 'float' },
       { name: 'uWindStrength', size: 1, type: 'float' },
+      { name: 'uWindHeightScale', size: 1, type: 'float' },
     ];
     if (shaderLanguage === ShaderLanguage.WGSL) {
       return { ubo };
     }
     return {
       ubo,
-      vertex: '#ifdef GRASS_WIND\nuniform float uWindTime;\nuniform float uWindStrength;\n#endif',
+      vertex:
+        '#ifdef GRASS_WIND\nuniform float uWindTime;\nuniform float uWindStrength;\nuniform float uWindHeightScale;\n#endif',
     };
   }
 
@@ -59,6 +64,7 @@ export class GrassWindPlugin extends MaterialPluginBase {
   ): void {
     uniformBuffer.updateFloat('uWindTime', this.windTime);
     uniformBuffer.updateFloat('uWindStrength', this.windStrength);
+    uniformBuffer.updateFloat('uWindHeightScale', this.windHeightScale);
   }
 
   public override getCustomCode(
@@ -73,7 +79,7 @@ export class GrassWindPlugin extends MaterialPluginBase {
       return {
         CUSTOM_VERTEX_UPDATE_WORLDPOS: `
           #ifdef GRASS_WIND
-            let _gwH: f32 = clamp(positionUpdated.y * 2.4, 0.0, 1.35);
+            let _gwH: f32 = clamp(positionUpdated.y * uniforms.uWindHeightScale, 0.0, 1.25);
             let _gwBend: f32 = _gwH * _gwH;
             let _gwWave: f32 = sin(uniforms.uWindTime * 1.38 + worldPos.x * 0.42 + worldPos.z * 0.29) * 0.64
                              + sin(uniforms.uWindTime * 2.52 - worldPos.x * 0.86 + worldPos.z * 0.61) * 0.36;
@@ -90,7 +96,7 @@ export class GrassWindPlugin extends MaterialPluginBase {
     return {
       CUSTOM_VERTEX_UPDATE_WORLDPOS: `
         #ifdef GRASS_WIND
-          float _gwH = clamp(positionUpdated.y * 2.4, 0.0, 1.35);
+          float _gwH = clamp(positionUpdated.y * uWindHeightScale, 0.0, 1.25);
           float _gwBend = _gwH * _gwH;
           float _gwWave = sin(uWindTime * 1.38 + worldPos.x * 0.42 + worldPos.z * 0.29) * 0.64
                         + sin(uWindTime * 2.52 - worldPos.x * 0.86 + worldPos.z * 0.61) * 0.36;
